@@ -1,19 +1,19 @@
 {
   "variant": "universal",
   "packageName": "com.tamos.installer",
-  "versionCode": 6,
-  "versionName": "1.5.0",
-  "releaseTag": "tam-installer-1.5.0",
-  "apkFileName": "TAM-OS-Installer-1.5.0.apk",
-  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.5.0/TAM-OS-Installer-1.5.0.apk",
+  "versionCode": 7,
+  "versionName": "1.6.0",
+  "releaseTag": "tam-installer-1.6.0",
+  "apkFileName": "TAM-OS-Installer-1.6.0.apk",
+  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.6.0/TAM-OS-Installer-1.6.0.apk",
   "published": true,
-  "sha256": "d22d3bae3d8b9c1d26b97cb53f46eb928b1c2545eac614c4a84e6b96871d5720",
+  "sha256": "45d53b69815ee642e72a8f86b4a17300fb4eaeb784e3e298b4cf6782d57deabb",
   "sizeBytes": 1581718,
-  "changelog": "Network scan now finds all devices faster: mDNS discovery plus the router's subnet, with instant results. Connecting to a wrong port now fails fast instead of hanging. Dark mode and English are the default. Factory Pass is noted as being for Neta vehicles.",
+  "changelog": "Connecting now works with vehicles on ANY classic ADB port, not just 5555 — the protocol is what matters, not the port number. Modern Android 11+ wireless-debugging devices (random 5-digit port, TLS) are now shown clearly as 'needs pairing' instead of a confusing error, and connecting to one gives a clear message. Faster, cleaner device list.",
   "changelogs": {
-    "en": "Network scan now finds all devices faster: mDNS discovery plus the router's subnet, with instant results. Connecting to a wrong port now fails fast instead of hanging. Dark mode and English are the default. Factory Pass is noted as being for Neta vehicles.",
-    "ar": "البحث عن الأجهزة أصبح أسرع ويجد الجميع: اكتشاف mDNS وفحص شبكة الراوتر مع نتائج فورية. الاتصال بمنفذ خاطئ يفشل فوراً بدل التجمّد. الوضع الداكن والإنجليزية افتراضيان. قسم Factory Pass يذكر أنه خاص بمركبات Neta.",
-    "ru": "Поиск по сети стал быстрее и находит все устройства: обнаружение mDNS и подсеть роутера с мгновенными результатами. Подключение к неверному порту теперь быстро завершается с ошибкой вместо зависания. Тёмная тема и английский — по умолчанию. Раздел Factory Pass отмечен как для автомобилей Neta."
+    "en": "Connecting now works with vehicles on ANY classic ADB port, not just 5555 — the protocol is what matters, not the port number. Modern Android 11+ wireless-debugging devices (random 5-digit port, TLS) are now shown clearly as 'needs pairing' instead of a confusing error, and connecting to one gives a clear message. Faster, cleaner device list.",
+    "ar": "الاتصال الآن يعمل مع المركبات على أي بورت ADB كلاسيكي وليس 5555 فقط — المهم نوع البروتوكول لا رقم البورت. أجهزة التصحيح اللاسلكي الحديثة (أندرويد 11+، بورت من 5 أرقام، TLS) تظهر الآن بوضوح بعلامة 'يحتاج إقران' بدل رسالة غامضة، وعند الاتصال بها تظهر رسالة واضحة. قائمة أجهزة أسرع وأوضح.",
+    "ru": "Подключение теперь работает с устройствами на ЛЮБОМ классическом ADB-порту, не только 5555 — важен протокол, а не номер порта. Современные устройства с беспроводной отладкой (Android 11+, случайный 5-значный порт, TLS) теперь ясно помечаются как «нужна пара» вместо непонятной ошибки, а при подключении показывается понятное сообщение. Список устройств быстрее и чище."
   },
   "updatedAt": "2026-12-10"
 }
