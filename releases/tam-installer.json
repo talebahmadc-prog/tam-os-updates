@@ -1,19 +1,19 @@
 {
   "variant": "universal",
   "packageName": "com.tamos.installer",
-  "versionCode": 3,
-  "versionName": "1.2.0",
-  "releaseTag": "tam-installer-1.2.0",
-  "apkFileName": "TAM-OS-Installer-1.2.0.apk",
-  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.2.0/TAM-OS-Installer-1.2.0.apk",
+  "versionCode": 4,
+  "versionName": "1.3.0",
+  "releaseTag": "tam-installer-1.3.0",
+  "apkFileName": "TAM-OS-Installer-1.3.0.apk",
+  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.3.0/TAM-OS-Installer-1.3.0.apk",
   "published": true,
-  "sha256": "e457e70a013355ebe3d25e868e7a77cce10783b67c4c44f944ac0352e3a2a8a2",
+  "sha256": "54067fa99b1a76f8d0805e3cad3caa06995a18116ed1284e34af25f1bda0f8bd",
   "sizeBytes": 1565334,
-  "changelog": "Version 1.2.0 — the update dialog now shows release notes in the app's language.",
+  "changelog": "New: install the TAM Store on the connected vehicle with one tap, from the Install tab.",
   "changelogs": {
-    "en": "Version 1.2.0 — the update dialog now shows release notes in the app's language.",
-    "ar": "الإصدار 1.2.0 — نافذة التحديث تعرض الآن ملاحظات الإصدار بلغة التطبيق.",
-    "ru": "Версия 1.2.0 — окно обновления теперь показывает заметки на языке приложения."
+    "en": "New: install the TAM Store on the connected vehicle with one tap, from the Install tab.",
+    "ar": "جديد: تثبيت متجر TAM على المركبة المتصلة بضغطة واحدة من تبويب Install.",
+    "ru": "Новое: установка TAM Store на подключённый автомобиль одним нажатием на вкладке Install."
   },
   "updatedAt": "2026-12-10"
 }
