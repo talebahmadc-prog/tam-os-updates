@@ -1,14 +1,14 @@
 {
   "variant": "universal",
   "packageName": "com.tamos.installer",
-  "versionCode": 1,
-  "versionName": "1.0.0",
-  "releaseTag": "tam-installer-1.0.0",
-  "apkFileName": "TAM-OS-Installer-1.0.0.apk",
-  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.0.0/TAM-OS-Installer-1.0.0.apk",
+  "versionCode": 2,
+  "versionName": "1.1.0",
+  "releaseTag": "tam-installer-1.1.0",
+  "apkFileName": "TAM-OS-Installer-1.1.0.apk",
+  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.1.0/TAM-OS-Installer-1.1.0.apk",
   "published": true,
-  "sha256": "1503b64ef727fb1b60959ed3c2546d91fac5fb1fa9abf0cdc64e08233379c54d",
-  "sizeBytes": 1548946,
-  "changelog": "Online self-update, security hardening, animated splash, dark mode, saved vehicles, permissions viewer, remote control.",
+  "sha256": "db07250a617f2a8767a8ee4e6ef3a52d570f9d5b620e66ac8116ba6f97ea2c59",
+  "sizeBytes": 1548950,
+  "changelog": "الإصدار 1.1.0 — اختبار التحديث الذاتي أونلاين وتحسينات بسيطة. بعد التثبيت ستظهر النسخة 1.1.0 في نافذة (حول).",
   "updatedAt": "2026-12-10"
 }
