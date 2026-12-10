@@ -1,19 +1,19 @@
 {
   "variant": "universal",
   "packageName": "com.tamos.installer",
-  "versionCode": 5,
-  "versionName": "1.4.0",
-  "releaseTag": "tam-installer-1.4.0",
-  "apkFileName": "TAM-OS-Installer-1.4.0.apk",
-  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.4.0/TAM-OS-Installer-1.4.0.apk",
+  "versionCode": 6,
+  "versionName": "1.5.0",
+  "releaseTag": "tam-installer-1.5.0",
+  "apkFileName": "TAM-OS-Installer-1.5.0.apk",
+  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.5.0/TAM-OS-Installer-1.5.0.apk",
   "published": true,
-  "sha256": "122880f4fcf2528e6e4f20942c423232ee2137888073fe225f48af214b9ec89f",
-  "sizeBytes": 1565334,
-  "changelog": "Faster, more reliable network scan that finds vehicles that were missed before. Screenshot now shows a preview and saves automatically to the gallery.",
+  "sha256": "d22d3bae3d8b9c1d26b97cb53f46eb928b1c2545eac614c4a84e6b96871d5720",
+  "sizeBytes": 1581718,
+  "changelog": "Network scan now finds all devices faster: mDNS discovery plus the router's subnet, with instant results. Connecting to a wrong port now fails fast instead of hanging. Dark mode and English are the default. Factory Pass is noted as being for Neta vehicles.",
   "changelogs": {
-    "en": "Faster, more reliable network scan that finds vehicles that were missed before. Screenshot now shows a preview and saves automatically to the gallery.",
-    "ar": "فحص شبكة أسرع وأكثر موثوقية يجد المركبات التي كانت تُفوَّت سابقاً. والتقاط الشاشة أصبح يعرض معاينة ويحفظ تلقائياً في المعرض.",
-    "ru": "Более быстрый и надёжный поиск по сети находит автомобили, которые раньше пропускались. Снимок экрана теперь показывает превью и автоматически сохраняется в галерею."
+    "en": "Network scan now finds all devices faster: mDNS discovery plus the router's subnet, with instant results. Connecting to a wrong port now fails fast instead of hanging. Dark mode and English are the default. Factory Pass is noted as being for Neta vehicles.",
+    "ar": "البحث عن الأجهزة أصبح أسرع ويجد الجميع: اكتشاف mDNS وفحص شبكة الراوتر مع نتائج فورية. الاتصال بمنفذ خاطئ يفشل فوراً بدل التجمّد. الوضع الداكن والإنجليزية افتراضيان. قسم Factory Pass يذكر أنه خاص بمركبات Neta.",
+    "ru": "Поиск по сети стал быстрее и находит все устройства: обнаружение mDNS и подсеть роутера с мгновенными результатами. Подключение к неверному порту теперь быстро завершается с ошибкой вместо зависания. Тёмная тема и английский — по умолчанию. Раздел Factory Pass отмечен как для автомобилей Neta."
   },
   "updatedAt": "2026-12-10"
 }
