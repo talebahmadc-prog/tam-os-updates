@@ -1,14 +1,19 @@
 {
   "variant": "universal",
   "packageName": "com.tamos.installer",
-  "versionCode": 2,
-  "versionName": "1.1.0",
-  "releaseTag": "tam-installer-1.1.0",
-  "apkFileName": "TAM-OS-Installer-1.1.0.apk",
-  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.1.0/TAM-OS-Installer-1.1.0.apk",
+  "versionCode": 3,
+  "versionName": "1.2.0",
+  "releaseTag": "tam-installer-1.2.0",
+  "apkFileName": "TAM-OS-Installer-1.2.0.apk",
+  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.2.0/TAM-OS-Installer-1.2.0.apk",
   "published": true,
-  "sha256": "db07250a617f2a8767a8ee4e6ef3a52d570f9d5b620e66ac8116ba6f97ea2c59",
-  "sizeBytes": 1548950,
-  "changelog": "Version 1.1.0 — online self-update test and minor improvements. After installing, the About screen shows v1.1.0.",
+  "sha256": "e457e70a013355ebe3d25e868e7a77cce10783b67c4c44f944ac0352e3a2a8a2",
+  "sizeBytes": 1565334,
+  "changelog": "Version 1.2.0 — the update dialog now shows release notes in the app's language.",
+  "changelogs": {
+    "en": "Version 1.2.0 — the update dialog now shows release notes in the app's language.",
+    "ar": "الإصدار 1.2.0 — نافذة التحديث تعرض الآن ملاحظات الإصدار بلغة التطبيق.",
+    "ru": "Версия 1.2.0 — окно обновления теперь показывает заметки на языке приложения."
+  },
   "updatedAt": "2026-12-10"
 }
