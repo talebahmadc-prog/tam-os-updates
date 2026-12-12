@@ -1,19 +1,19 @@
 {
   "variant": "universal",
   "packageName": "com.tamos.installer",
-  "versionCode": 9,
-  "versionName": "1.8.0",
-  "releaseTag": "tam-installer-1.8.0",
-  "apkFileName": "TAM-OS-Installer-1.8.0.apk",
-  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.8.0/TAM-OS-Installer-1.8.0.apk",
+  "versionCode": 10,
+  "versionName": "1.9.0",
+  "releaseTag": "tam-installer-1.9.0",
+  "apkFileName": "TAM-OS-Installer-1.9.0.apk",
+  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.9.0/TAM-OS-Installer-1.9.0.apk",
   "published": true,
-  "sha256": "2f512ef3dda3d630ea52042169508e44a71220d7b0b18418ec791f3c95524775",
-  "sizeBytes": 8288690,
-  "changelog": "Wireless debugging pairing for Android 11+ vehicles: pair with a 6-digit code to connect units that only offer \"Wireless debugging\" (no classic ADB port). You pair once; the vehicle stays paired afterwards.",
+  "sha256": "438675f3519c2418388382c9aa168d599efbb191c7fd4bd6033767f6a9ccade9",
+  "sizeBytes": 8305074,
+  "changelog": "Neta authorization code: the app now detects when a vehicle is reached but LOCKED behind its authorization code (instead of showing a false \"connected\"). It shows a clear locked banner and waits for you to authorize — enter the factory code and tap \"Send code to vehicle\", or enter the code on the car screen — then it unlocks and loads the vehicle automatically.",
   "changelogs": {
-    "en": "Wireless debugging pairing for Android 11+ vehicles: pair with a 6-digit code to connect units that only offer \"Wireless debugging\" (no classic ADB port). You pair once; the vehicle stays paired afterwards.",
-    "ar": "إقران التصحيح اللاسلكي لمركبات أندرويد 11+: اقترن برمز من 6 أرقام للاتصال بالوحدات التي تتيح «التصحيح اللاسلكي» فقط (بدون منفذ ADB الكلاسيكي). الإقران يتم مرة واحدة وتبقى المركبة مقترنة بعده.",
-    "ru": "Сопряжение беспроводной отладки для автомобилей Android 11+: подключение по 6-значному коду к устройствам, предлагающим только «Беспроводную отладку» (без классического порта ADB). Сопряжение выполняется один раз."
+    "en": "Neta authorization code: the app now detects when a vehicle is reached but LOCKED behind its authorization code (instead of showing a false \"connected\"). It shows a clear locked banner and waits for you to authorize — enter the factory code and tap \"Send code to vehicle\", or enter the code on the car screen — then it unlocks and loads the vehicle automatically.",
+    "ar": "رمز تفويض Neta: يكتشف التطبيق الآن أن المركبة متصلة لكنها مقفولة بانتظار رمز التفويض (بدل إظهار «متصل» وهميًا). يعرض تنبيهًا واضحًا بالقفل وينتظر توثيقك — أدخل رمز المصنع واضغط «Send code to vehicle»، أو أدخل الرمز على شاشة المركبة — ثم يفتح القفل ويحمّل المركبة تلقائيًا.",
+    "ru": "Код авторизации Neta: приложение теперь определяет, что автомобиль найден, но ЗАБЛОКИРОВАН кодом авторизации (вместо ложного «подключено»). Показывает понятное уведомление о блокировке и ждёт авторизации — введите заводской код и нажмите «Send code to vehicle», либо введите код на экране автомобиля — после чего разблокирует и загрузит автомобиль автоматически."
   },
-  "updatedAt": "2026-12-11"
+  "updatedAt": "2026-12-12"
 }
