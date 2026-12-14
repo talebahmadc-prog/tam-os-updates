@@ -308,7 +308,7 @@
       "tags": [
         "imported"
       ],
-      "enabled": true,
+      "enabled": false,
       "compatibility": {
         "allVehicles": true,
         "vehicles": [],
