@@ -308,7 +308,7 @@
       "tags": [
         "imported"
       ],
-      "enabled": true,
+      "enabled": false,
       "compatibility": {
         "allVehicles": true,
         "vehicles": [],
@@ -329,7 +329,9 @@
           "updatedAt": "2026-11-13"
         }
       ],
-      "iconUrl": "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/youtube.png"
+      "iconUrl": "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/youtube.png",
+      "private": false,
+      "code": ""
     },
     {
       "id": "byd-equalizer",
