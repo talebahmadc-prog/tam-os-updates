@@ -385,6 +385,16 @@
           "sha256": "4f621bbd5c14240ffe2d5a20c771406095488c1ba7a32440bcf61a580fffa005",
           "sizeBytes": 22689099,
           "url": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/universal-2026-12/dramalive.apk"
+        },
+        {
+          "appId": "org-schabi-newpipe",
+          "fileName": "NewPipe_v0.29.3.apk",
+          "versionName": "0.29.3",
+          "versionCode": 1017,
+          "published": true,
+          "sha256": "0ab2b9b5103bd3173cb4540f9a2fe660d93a44ac17254e7d13b26d1d8f012192",
+          "sizeBytes": 16980865,
+          "url": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/universal-2026-12/NewPipe_v0.29.3.apk"
         }
       ]
     }
