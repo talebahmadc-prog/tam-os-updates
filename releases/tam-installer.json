@@ -1,19 +1,19 @@
 {
   "variant": "universal",
   "packageName": "com.tamos.installer",
-  "versionCode": 10,
-  "versionName": "1.9.0",
-  "releaseTag": "tam-installer-1.9.0",
-  "apkFileName": "TAM-OS-Installer-1.9.0.apk",
-  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.9.0/TAM-OS-Installer-1.9.0.apk",
+  "versionCode": 11,
+  "versionName": "1.9.1",
+  "releaseTag": "tam-installer-1.9.1",
+  "apkFileName": "TAM-OS-Installer-1.9.1.apk",
+  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.9.1/TAM-OS-Installer-1.9.1.apk",
   "published": true,
-  "sha256": "438675f3519c2418388382c9aa168d599efbb191c7fd4bd6033767f6a9ccade9",
+  "sha256": "2788266435e0ba20510f7c64324936219910b5ddcdeea93e6718e625e8297595",
   "sizeBytes": 8305074,
-  "changelog": "Neta authorization code: the app now detects when a vehicle is reached but LOCKED behind its authorization code (instead of showing a false \"connected\"). It shows a clear locked banner and waits for you to authorize — enter the factory code and tap \"Send code to vehicle\", or enter the code on the car screen — then it unlocks and loads the vehicle automatically.",
+  "changelog": "Connection fix for Neta head units. Some vehicles run a constrained ADB that refused the app's quick ADB check immediately followed by the real connection — you saw \"Failed to connect\". The app now opens a single, spaced connection (not two back-to-back), retries only a refused TCP connection, and WAITS for you to approve the ALLOW dialog on the car screen instead of giving up. Connection errors now show the exact failing stage.",
   "changelogs": {
-    "en": "Neta authorization code: the app now detects when a vehicle is reached but LOCKED behind its authorization code (instead of showing a false \"connected\"). It shows a clear locked banner and waits for you to authorize — enter the factory code and tap \"Send code to vehicle\", or enter the code on the car screen — then it unlocks and loads the vehicle automatically.",
-    "ar": "رمز تفويض Neta: يكتشف التطبيق الآن أن المركبة متصلة لكنها مقفولة بانتظار رمز التفويض (بدل إظهار «متصل» وهميًا). يعرض تنبيهًا واضحًا بالقفل وينتظر توثيقك — أدخل رمز المصنع واضغط «Send code to vehicle»، أو أدخل الرمز على شاشة المركبة — ثم يفتح القفل ويحمّل المركبة تلقائيًا.",
-    "ru": "Код авторизации Neta: приложение теперь определяет, что автомобиль найден, но ЗАБЛОКИРОВАН кодом авторизации (вместо ложного «подключено»). Показывает понятное уведомление о блокировке и ждёт авторизации — введите заводской код и нажмите «Send code to vehicle», либо введите код на экране автомобиля — после чего разблокирует и загрузит автомобиль автоматически."
+    "en": "Connection fix for Neta head units. Some vehicles run a constrained ADB that refused the app's quick ADB check immediately followed by the real connection — you saw \"Failed to connect\". The app now opens a single, spaced connection (not two back-to-back), retries only a refused TCP connection, and WAITS for you to approve the ALLOW dialog on the car screen instead of giving up. Connection errors now show the exact failing stage.",
+    "ar": "إصلاح الاتصال بوحدات Neta. بعض المركبات تشغّل ADB محدودًا كان يرفض فحص ADB السريع المتبوع فورًا بالاتصال الفعلي — فكانت تظهر «Failed to connect». الآن يفتح التطبيق اتصالًا واحدًا بفاصل زمني (لا اتصالين متتاليين)، ويعيد المحاولة فقط عند رفض اتصال TCP، ويَنتظر موافقتك على نافذة ALLOW على شاشة المركبة بدل الاستسلام. وأصبحت أخطاء الاتصال تُظهر مرحلة الفشل الدقيقة.",
+    "ru": "Исправление подключения к головным устройствам Neta. Некоторые автомобили используют ограниченный ADB, который отклонял быструю проверку ADB, за которой сразу шло реальное подключение — появлялось «Failed to connect». Теперь приложение открывает одно подключение с паузой (а не два подряд), повторяет только отклонённое TCP-подключение и ЖДЁТ вашего подтверждения в диалоге ALLOW на экране автомобиля. Ошибки подключения теперь показывают точный этап сбоя."
   },
-  "updatedAt": "2026-12-12"
+  "updatedAt": "2026-12-14"
 }
