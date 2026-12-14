@@ -774,9 +774,7 @@
       "enabled": true,
       "compatibility": {
         "allVehicles": false,
-        "vehicles": [
-          "byd-dilink-6-0"
-        ],
+        "vehicles": [],
         "require": {}
       },
       "releases": [
@@ -794,7 +792,9 @@
           "changelog": "",
           "updatedAt": "2026-11-14"
         }
-      ]
+      ],
+      "private": false,
+      "code": ""
     },
     {
       "id": "com-estrongs-android-pop",
