@@ -892,6 +892,37 @@
           "updatedAt": "2026-11-15"
         }
       ]
+    },
+    {
+      "id": "com-sneig-livedrama",
+      "name": "Livedrama",
+      "packageName": "com.sneig.livedrama",
+      "category": "media",
+      "tags": [],
+      "enabled": true,
+      "private": false,
+      "code": "",
+      "compatibility": {
+        "allVehicles": true,
+        "vehicles": [],
+        "require": {}
+      },
+      "releases": [
+        {
+          "variant": "universal",
+          "versionCode": 173,
+          "versionName": "13.0.0",
+          "releaseTag": "universal-2026-12",
+          "apkFileName": "dramalive.apk",
+          "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/universal-2026-12/dramalive.apk",
+          "published": true,
+          "sha256": "4f621bbd5c14240ffe2d5a20c771406095488c1ba7a32440bcf61a580fffa005",
+          "sizeBytes": 22689099,
+          "compatibility": {},
+          "changelog": "",
+          "updatedAt": "2026-12-14"
+        }
+      ]
     }
   ]
 }
