@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-15",
+  "updatedAt": "2026-12-14",
   "releasesBaseUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download",
   "releases": [
     {
@@ -368,6 +368,23 @@
           "sha256": "4d6b7eea22d0c0f10932403f1d4be127d49bb39e35066ce9e1d16c2b2e7e4218",
           "sizeBytes": 20966128,
           "url": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/universal-2026-11/launcher.apk"
+        }
+      ]
+    },
+    {
+      "tag": "universal-2026-12",
+      "name": "universal-2026-12",
+      "vehicles": [],
+      "assets": [
+        {
+          "appId": "com-sneig-livedrama",
+          "fileName": "dramalive.apk",
+          "versionName": "13.0.0",
+          "versionCode": 173,
+          "published": true,
+          "sha256": "4f621bbd5c14240ffe2d5a20c771406095488c1ba7a32440bcf61a580fffa005",
+          "sizeBytes": 22689099,
+          "url": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/universal-2026-12/dramalive.apk"
         }
       ]
     }
