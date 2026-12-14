@@ -923,6 +923,37 @@
           "updatedAt": "2026-12-14"
         }
       ]
+    },
+    {
+      "id": "org-schabi-newpipe",
+      "name": "Newpipe",
+      "packageName": "org.schabi.newpipe",
+      "category": "media",
+      "tags": [],
+      "enabled": true,
+      "private": false,
+      "code": "",
+      "compatibility": {
+        "allVehicles": true,
+        "vehicles": [],
+        "require": {}
+      },
+      "releases": [
+        {
+          "variant": "universal",
+          "versionCode": 1017,
+          "versionName": "0.29.3",
+          "releaseTag": "universal-2026-12",
+          "apkFileName": "NewPipe_v0.29.3.apk",
+          "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/universal-2026-12/NewPipe_v0.29.3.apk",
+          "published": true,
+          "sha256": "0ab2b9b5103bd3173cb4540f9a2fe660d93a44ac17254e7d13b26d1d8f012192",
+          "sizeBytes": 16980865,
+          "compatibility": {},
+          "changelog": "",
+          "updatedAt": "2026-12-14"
+        }
+      ]
     }
   ]
 }
