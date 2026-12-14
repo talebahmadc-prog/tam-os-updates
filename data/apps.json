@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-15",
+  "updatedAt": "2026-12-14",
   "apps": [
     {
       "id": "youtube",
@@ -554,7 +554,7 @@
       "tags": [
         "imported"
       ],
-      "enabled": true,
+      "enabled": false,
       "compatibility": {
         "allVehicles": true,
         "vehicles": [],
