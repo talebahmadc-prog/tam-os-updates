@@ -1,19 +1,19 @@
 {
   "variant": "universal",
   "packageName": "com.tamos.installer",
-  "versionCode": 12,
-  "versionName": "1.9.2",
-  "releaseTag": "tam-installer-1.9.2",
-  "apkFileName": "TAM-OS-Installer-1.9.2.apk",
-  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.9.2/TAM-OS-Installer-1.9.2.apk",
+  "versionCode": 13,
+  "versionName": "1.9.3",
+  "releaseTag": "tam-installer-1.9.3",
+  "apkFileName": "TAM-OS-Installer-1.9.3.apk",
+  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.9.3/TAM-OS-Installer-1.9.3.apk",
   "published": true,
-  "sha256": "7048baa17b1a8e95d7cfce05c227157dc379b9e20f85bc50f4cb5ea8a682134d",
-  "sizeBytes": 8305074,
-  "changelog": "Easier connecting and clearer errors. When a connection fails you now see a plain-language reason and a one-tap Retry — no need to read the log. While connecting, the app shows a clear \"Waiting for approval on the car\" card with a Cancel button so you know it is waiting on the ALLOW dialog, not stuck. Network scan now escalates to a deep port scan automatically when nothing is found on the common ports. And you can Share the log (to a message or email) for support.",
+  "sha256": "f8e69db9899f709dbee42c499c93ed8b94c738683f0f6eca9a780e3278cc8d2d",
+  "sizeBytes": 9099590,
+  "changelog": "• Log moved to a draggable bottom sheet with Share & Clear\n• Offline tabs now show a lock badge with a helpful hint\n• New IBM Plex Sans + Arabic typeface with aligned (tabular) numbers\n• Smoother status pulse and tab transitions",
   "changelogs": {
-    "en": "Easier connecting and clearer errors. When a connection fails you now see a plain-language reason and a one-tap Retry — no need to read the log. While connecting, the app shows a clear \"Waiting for approval on the car\" card with a Cancel button so you know it is waiting on the ALLOW dialog, not stuck. Network scan now escalates to a deep port scan automatically when nothing is found on the common ports. And you can Share the log (to a message or email) for support.",
-    "ar": "اتصال أسهل وأخطاء أوضح. عند فشل الاتصال تظهر الآن رسالة بلغة واضحة مع زر «إعادة المحاولة» بنقرة واحدة — دون الحاجة لقراءة السجل. وأثناء الاتصال يعرض التطبيق بطاقة «بانتظار الموافقة على المركبة» مع زر إلغاء، لتعرف أنه ينتظر نافذة ALLOW وليس متوقفًا. وأصبح فحص الشبكة ينتقل تلقائيًا إلى فحص منافذ موسّع عند عدم العثور على شيء في المنافذ الشائعة. ويمكنك مشاركة السجل (عبر رسالة أو بريد) للدعم الفني.",
-    "ru": "Подключаться проще, ошибки понятнее. При сбое подключения теперь показывается причина простым языком и кнопка «Повторить» в одно касание — журнал читать не нужно. Во время подключения приложение показывает карточку «Ожидание подтверждения на авто» с кнопкой «Отмена», чтобы было ясно: оно ждёт диалог ALLOW, а не зависло. Сканирование сети теперь автоматически переходит к глубокому сканированию портов, если на обычных портах ничего не найдено. А журнал можно отправить (сообщением или по почте) в поддержку."
+    "en": "• Log moved to a draggable bottom sheet with Share & Clear\n• Offline tabs now show a lock badge with a helpful hint\n• New IBM Plex Sans + Arabic typeface with aligned (tabular) numbers\n• Smoother status pulse and tab transitions",
+    "ar": "• نُقل السجل إلى ورقة سفلية قابلة للسحب مع مشاركة ومسح\n• التبويبات غير المتاحة دون اتصال تُظهر الآن شارة قفل مع تلميح\n• خط IBM Plex Sans + عربي جديد بأرقام متراصّة ومحاذاة\n• نبض حالة وانتقالات تبويب أكثر سلاسة",
+    "ru": "• Журнал перемещён в выдвижную нижнюю панель с кнопками «Поделиться» и «Очистить»\n• Недоступные офлайн вкладки теперь показывают значок замка с подсказкой\n• Новый шрифт IBM Plex Sans + арабский с выровненными (табличными) цифрами\n• Более плавная пульсация статуса и переходы между вкладками"
   },
   "updatedAt": "2026-12-18"
 }
