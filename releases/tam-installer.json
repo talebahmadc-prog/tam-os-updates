@@ -1,19 +1,19 @@
 {
   "variant": "universal",
   "packageName": "com.tamos.installer",
-  "versionCode": 11,
-  "versionName": "1.9.1",
-  "releaseTag": "tam-installer-1.9.1",
-  "apkFileName": "TAM-OS-Installer-1.9.1.apk",
-  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.9.1/TAM-OS-Installer-1.9.1.apk",
+  "versionCode": 12,
+  "versionName": "1.9.2",
+  "releaseTag": "tam-installer-1.9.2",
+  "apkFileName": "TAM-OS-Installer-1.9.2.apk",
+  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.9.2/TAM-OS-Installer-1.9.2.apk",
   "published": true,
-  "sha256": "2788266435e0ba20510f7c64324936219910b5ddcdeea93e6718e625e8297595",
+  "sha256": "7048baa17b1a8e95d7cfce05c227157dc379b9e20f85bc50f4cb5ea8a682134d",
   "sizeBytes": 8305074,
-  "changelog": "Connection fix for Neta head units. Some vehicles run a constrained ADB that refused the app's quick ADB check immediately followed by the real connection — you saw \"Failed to connect\". The app now opens a single, spaced connection (not two back-to-back), retries only a refused TCP connection, and WAITS for you to approve the ALLOW dialog on the car screen instead of giving up. Connection errors now show the exact failing stage.",
+  "changelog": "Easier connecting and clearer errors. When a connection fails you now see a plain-language reason and a one-tap Retry — no need to read the log. While connecting, the app shows a clear \"Waiting for approval on the car\" card with a Cancel button so you know it is waiting on the ALLOW dialog, not stuck. Network scan now escalates to a deep port scan automatically when nothing is found on the common ports. And you can Share the log (to a message or email) for support.",
   "changelogs": {
-    "en": "Connection fix for Neta head units. Some vehicles run a constrained ADB that refused the app's quick ADB check immediately followed by the real connection — you saw \"Failed to connect\". The app now opens a single, spaced connection (not two back-to-back), retries only a refused TCP connection, and WAITS for you to approve the ALLOW dialog on the car screen instead of giving up. Connection errors now show the exact failing stage.",
-    "ar": "إصلاح الاتصال بوحدات Neta. بعض المركبات تشغّل ADB محدودًا كان يرفض فحص ADB السريع المتبوع فورًا بالاتصال الفعلي — فكانت تظهر «Failed to connect». الآن يفتح التطبيق اتصالًا واحدًا بفاصل زمني (لا اتصالين متتاليين)، ويعيد المحاولة فقط عند رفض اتصال TCP، ويَنتظر موافقتك على نافذة ALLOW على شاشة المركبة بدل الاستسلام. وأصبحت أخطاء الاتصال تُظهر مرحلة الفشل الدقيقة.",
-    "ru": "Исправление подключения к головным устройствам Neta. Некоторые автомобили используют ограниченный ADB, который отклонял быструю проверку ADB, за которой сразу шло реальное подключение — появлялось «Failed to connect». Теперь приложение открывает одно подключение с паузой (а не два подряд), повторяет только отклонённое TCP-подключение и ЖДЁТ вашего подтверждения в диалоге ALLOW на экране автомобиля. Ошибки подключения теперь показывают точный этап сбоя."
+    "en": "Easier connecting and clearer errors. When a connection fails you now see a plain-language reason and a one-tap Retry — no need to read the log. While connecting, the app shows a clear \"Waiting for approval on the car\" card with a Cancel button so you know it is waiting on the ALLOW dialog, not stuck. Network scan now escalates to a deep port scan automatically when nothing is found on the common ports. And you can Share the log (to a message or email) for support.",
+    "ar": "اتصال أسهل وأخطاء أوضح. عند فشل الاتصال تظهر الآن رسالة بلغة واضحة مع زر «إعادة المحاولة» بنقرة واحدة — دون الحاجة لقراءة السجل. وأثناء الاتصال يعرض التطبيق بطاقة «بانتظار الموافقة على المركبة» مع زر إلغاء، لتعرف أنه ينتظر نافذة ALLOW وليس متوقفًا. وأصبح فحص الشبكة ينتقل تلقائيًا إلى فحص منافذ موسّع عند عدم العثور على شيء في المنافذ الشائعة. ويمكنك مشاركة السجل (عبر رسالة أو بريد) للدعم الفني.",
+    "ru": "Подключаться проще, ошибки понятнее. При сбое подключения теперь показывается причина простым языком и кнопка «Повторить» в одно касание — журнал читать не нужно. Во время подключения приложение показывает карточку «Ожидание подтверждения на авто» с кнопкой «Отмена», чтобы было ясно: оно ждёт диалог ALLOW, а не зависло. Сканирование сети теперь автоматически переходит к глубокому сканированию портов, если на обычных портах ничего не найдено. А журнал можно отправить (сообщением или по почте) в поддержку."
   },
-  "updatedAt": "2026-12-14"
+  "updatedAt": "2026-12-18"
 }
