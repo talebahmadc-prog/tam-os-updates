@@ -1,19 +1,19 @@
 {
   "variant": "universal",
   "packageName": "com.tamos.installer",
-  "versionCode": 13,
-  "versionName": "1.9.3",
-  "releaseTag": "tam-installer-1.9.3",
-  "apkFileName": "TAM-OS-Installer-1.9.3.apk",
-  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.9.3/TAM-OS-Installer-1.9.3.apk",
+  "versionCode": 14,
+  "versionName": "1.9.4",
+  "releaseTag": "tam-installer-1.9.4",
+  "apkFileName": "TAM-OS-Installer-1.9.4.apk",
+  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.9.4/TAM-OS-Installer-1.9.4.apk",
   "published": true,
-  "sha256": "f8e69db9899f709dbee42c499c93ed8b94c738683f0f6eca9a780e3278cc8d2d",
+  "sha256": "04c00954a58059cbbdfc7557a3db2741b2cb00d09d1fd9572f4a1459209fbfc7",
   "sizeBytes": 9099590,
-  "changelog": "• Log moved to a draggable bottom sheet with Share & Clear\n• Offline tabs now show a lock badge with a helpful hint\n• New IBM Plex Sans + Arabic typeface with aligned (tabular) numbers\n• Smoother status pulse and tab transitions",
+  "changelog": "• Stability and security improvements\n• Smoother connection handling",
   "changelogs": {
-    "en": "• Log moved to a draggable bottom sheet with Share & Clear\n• Offline tabs now show a lock badge with a helpful hint\n• New IBM Plex Sans + Arabic typeface with aligned (tabular) numbers\n• Smoother status pulse and tab transitions",
-    "ar": "• نُقل السجل إلى ورقة سفلية قابلة للسحب مع مشاركة ومسح\n• التبويبات غير المتاحة دون اتصال تُظهر الآن شارة قفل مع تلميح\n• خط IBM Plex Sans + عربي جديد بأرقام متراصّة ومحاذاة\n• نبض حالة وانتقالات تبويب أكثر سلاسة",
-    "ru": "• Журнал перемещён в выдвижную нижнюю панель с кнопками «Поделиться» и «Очистить»\n• Недоступные офлайн вкладки теперь показывают значок замка с подсказкой\n• Новый шрифт IBM Plex Sans + арабский с выровненными (табличными) цифрами\n• Более плавная пульсация статуса и переходы между вкладками"
+    "en": "• Stability and security improvements\n• Smoother connection handling",
+    "ar": "• تحسينات في الاستقرار والحماية\n• معالجة أكثر سلاسة للاتصال",
+    "ru": "• Улучшения стабильности и безопасности\n• Более плавная обработка подключения"
   },
   "updatedAt": "2026-12-18"
 }
