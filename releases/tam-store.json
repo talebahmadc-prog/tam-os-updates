@@ -1,12 +1,12 @@
 {
   "variant": "universal",
-  "versionCode": 23,
-  "versionName": "3.2",
+  "versionCode": 24,
+  "versionName": "3.3",
   "releaseTag": "tam-store",
-  "apkFileName": "TAM-Store-3.2.apk",
-  "apkUrl": "https://raw.githubusercontent.com/talebahmadc-prog/tam-os-updates/main/releases/TAM-Store-3.2.apk",
+  "apkFileName": "TAM-Store-3.3.apk",
+  "apkUrl": "https://raw.githubusercontent.com/talebahmadc-prog/tam-os-updates/main/releases/TAM-Store-3.3.apk",
   "published": true,
-  "sha256": "d292e963dbd47e2cc99e23f9e6f42df0583bc3629c217da3a9e77dc683dad4aa",
-  "sizeBytes": 1814978,
-  "updatedAt": "2026-11-20"
+  "sha256": "9a74478d9567aaceaa39ce41b3085c155c50fe4f63ef50ef0982d11f01eaca85",
+  "sizeBytes": 1798810,
+  "updatedAt": "2026-12-31"
 }
