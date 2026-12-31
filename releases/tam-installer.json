@@ -1,19 +1,19 @@
 {
   "variant": "universal",
   "packageName": "com.tamos.installer",
-  "versionCode": 15,
-  "versionName": "1.9.5",
-  "releaseTag": "tam-installer-1.9.5",
-  "apkFileName": "TAM-OS-Installer-1.9.5.apk",
-  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.9.5/TAM-OS-Installer-1.9.5.apk",
+  "versionCode": 16,
+  "versionName": "1.9.6",
+  "releaseTag": "tam-installer-1.9.6",
+  "apkFileName": "TAM-OS-Installer-1.9.6.apk",
+  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.9.6/TAM-OS-Installer-1.9.6.apk",
   "published": true,
-  "sha256": "593a4ab31a969f94fce1c47514274f783f57640fe08dd840c5b87b899eaa035b",
+  "sha256": "ee09086727182a3b5c4547ccadb381fa81f3f3fc240b94064ba5da1d58bfd171",
   "sizeBytes": 9099590,
-  "changelog": "• Stability and security improvements\n• Updated bundled store catalog",
+  "changelog": "• New \"Open Store\" button to launch TAM Store on the vehicle\n• Stability and security improvements",
   "changelogs": {
-    "en": "• Stability and security improvements\n• Updated bundled store catalog",
-    "ar": "• تحسينات في الاستقرار والحماية\n• تحديث متجر التطبيقات المضمّن",
-    "ru": "• Улучшения стабильности и безопасности\n• Обновлён встроенный каталог магазина"
+    "en": "• New \"Open Store\" button to launch TAM Store on the vehicle\n• Stability and security improvements",
+    "ar": "• زر جديد \"فتح المتجر\" لتشغيل متجر TAM على المركبة\n• تحسينات في الاستقرار والحماية",
+    "ru": "• Новая кнопка «Открыть магазин» для запуска TAM Store на автомобиле\n• Улучшения стабильности и безопасности"
   },
   "updatedAt": "2026-12-31"
 }
