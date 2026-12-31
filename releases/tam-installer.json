@@ -1,19 +1,19 @@
 {
   "variant": "universal",
   "packageName": "com.tamos.installer",
-  "versionCode": 14,
-  "versionName": "1.9.4",
-  "releaseTag": "tam-installer-1.9.4",
-  "apkFileName": "TAM-OS-Installer-1.9.4.apk",
-  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.9.4/TAM-OS-Installer-1.9.4.apk",
+  "versionCode": 15,
+  "versionName": "1.9.5",
+  "releaseTag": "tam-installer-1.9.5",
+  "apkFileName": "TAM-OS-Installer-1.9.5.apk",
+  "apkUrl": "https://github.com/talebahmadc-prog/tam-os-updates/releases/download/tam-installer-1.9.5/TAM-OS-Installer-1.9.5.apk",
   "published": true,
-  "sha256": "04c00954a58059cbbdfc7557a3db2741b2cb00d09d1fd9572f4a1459209fbfc7",
+  "sha256": "593a4ab31a969f94fce1c47514274f783f57640fe08dd840c5b87b899eaa035b",
   "sizeBytes": 9099590,
-  "changelog": "• Stability and security improvements\n• Smoother connection handling",
+  "changelog": "• Stability and security improvements\n• Updated bundled store catalog",
   "changelogs": {
-    "en": "• Stability and security improvements\n• Smoother connection handling",
-    "ar": "• تحسينات في الاستقرار والحماية\n• معالجة أكثر سلاسة للاتصال",
-    "ru": "• Улучшения стабильности и безопасности\n• Более плавная обработка подключения"
+    "en": "• Stability and security improvements\n• Updated bundled store catalog",
+    "ar": "• تحسينات في الاستقرار والحماية\n• تحديث متجر التطبيقات المضمّن",
+    "ru": "• Улучшения стабильности и безопасности\n• Обновлён встроенный каталог магазина"
   },
-  "updatedAt": "2026-12-18"
+  "updatedAt": "2026-12-31"
 }
