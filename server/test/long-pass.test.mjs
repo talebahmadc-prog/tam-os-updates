@@ -3,6 +3,7 @@ import { makeEnv } from "./d1shim.mjs";
 // Local tests for the long-pass endpoints: the real worker code against an in-memory
 // SQLite standing in for D1.   node --no-warnings test/long-pass.test.mjs
 import { fileURLToPath } from "node:url";
+import fs from "node:fs";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const worker = (await import("../src/index.js")).default;
 // Stubs: a licensing bridge that just echoes the VIN it was asked about, and a GitHub
@@ -18,13 +19,21 @@ globalThis.fetch = async (url, init) => {
     return new Response(JSON.stringify({ sha: "x", content: Buffer.from(JSON.stringify({ factoryCodeVehicles: ["neta-v"] })).toString("base64") }));
   if (String(url).includes("/contents/data/apps.json"))
     return new Response(JSON.stringify({ sha: "x", content: Buffer.from(JSON.stringify({ apps: [
-      { id: "public-app", name: "Public", releases: [] },
-      { id: "hidden-app", name: "Hidden", private: true, code: "778899", searchCode: "5994", releases: [] },
+      { id: "public-app", name: "Public", releases: [] },   // nothing published: cannot be "sent" to a car
+      { id: "hidden-app", name: "Hidden", private: true, code: "778899", searchCode: "5994", releases: [{ versionCode: 5, published: true, apkUrl: "https://example.invalid/h.apk", sha256: "a".repeat(64) }] },
       { id: "off-app", name: "Off", private: true, enabled: false, releases: [] },
     ] })).toString("base64") }));
   return realFetch(url, init);
 };
 const raw = env.DB._raw;
+// Data left by the first deployment (passes, pass_apps, notices by pass) must survive
+// the vehicles migration, so it is created BEFORE that migration runs.
+raw.exec(`INSERT INTO pass_codes (id, code, days, vin, created_by, created_at, redeem_by, used_at) VALUES (900, '9000000001', 100, NULL, 'boss', 1, 1, 1);
+  INSERT INTO passes (id, code_id, token_hash, vin, device, vehicle, days, created_by, created_at, expires_at, renew_count) VALUES (900, 900, '${"e".repeat(64)}', 'LEGACYVNX00000001', '', 'neta-v', 100, 'boss', 1, 4102444800, 0);
+  INSERT INTO pass_apps (pass_id, app_id) VALUES (900, 'hidden-app');
+  INSERT INTO notices (id, pass_id, title, body, created_by, created_at, expires_at) VALUES (900, 900, 'old personal', 'x', 'boss', 1, 4102444800);
+  INSERT INTO notices (id, pass_id, title, body, created_by, created_at, expires_at) VALUES (901, NULL, 'old broadcast', 'x', 'boss', 1, 2);`);
+raw.exec(fs.readFileSync(ROOT + "migrate-vehicles.sql", "utf8"));
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const nowS = () => Math.floor(Date.now() / 1000);
 function session(username, role) {
@@ -89,8 +98,8 @@ const token = r.j.token;
 const win = r.j.valid_until - Date.now();
 ok("redeem window is <= 24h (no long expiry sent)", win > 0 && win <= 24 * 3600 * 1000, String(win));
 ok("response has no expiry/days fields", !("expires_at" in r.j) && !("days" in r.j) && !("expires_ms" in r.j), Object.keys(r.j).join());
-ok("DB stores only token hash", raw.prepare("SELECT token_hash FROM passes").get().token_hash === sha(token) && !JSON.stringify(raw.prepare("SELECT * FROM passes").all()).includes(token));
-const p = raw.prepare("SELECT * FROM passes").get();
+ok("DB stores only token hash", raw.prepare("SELECT token_hash FROM passes WHERE id<>900").get().token_hash === sha(token) && !JSON.stringify(raw.prepare("SELECT * FROM passes").all()).includes(token));
+const p = raw.prepare("SELECT * FROM passes WHERE id<>900").get();
 ok("pass expires ~100 days out, bound to VIN", Math.abs(p.expires_at - nowS() - 100 * 86400) < 5 && p.vin === VIN, JSON.stringify(p));
 r = await call("/api/pass/redeem", { method: "POST", body: { code: code1, vin: VIN2, vehicle: "neta-v" }, ip: "3.3.3.3" });
 ok("code is single-use (2nd redeem refused)", r.j.ok === false, JSON.stringify(r));
@@ -114,7 +123,7 @@ ok("dealer1 sees expiry on platform", r.j.items.find((i) => i.id === id1).expire
 r = await call("/api/pass/list", { s: dist2 });
 ok("dealer2 sees nothing", r.j.items.length === 0 && r.j.allow.days.length === 0, JSON.stringify(r.j));
 r = await call("/api/pass/list", { s: admin });
-ok("admin sees all", r.j.items.length === 2 && r.j.allow.left === null, JSON.stringify(r.j.allow));
+ok("admin sees all", r.j.items.filter((i) => i.id !== 900).length === 2 && r.j.allow.left === null, JSON.stringify(r.j.allow));
 
 // --- revoke
 r = await call("/api/pass/revoke", { method: "POST", body: { id: id1 }, s: dist2 });
@@ -132,22 +141,41 @@ r = await call("/api/pass/renew", { method: "POST", body: { token, vin: VIN, veh
 ok("re-enabled pass renews again with the same token", r.j.ok === true, JSON.stringify(r));
 ok("a minted code can be typed for 30 days", Math.abs(raw.prepare("SELECT redeem_by - created_at AS w FROM pass_codes WHERE id=?").get(id1).w - 30 * 86400) < 2);
 
+// --- the vehicles migration carried the old data over
+{
+  const lv = raw.prepare("SELECT * FROM vehicles WHERE vin='LEGACYVNX00000001'").get();
+  ok("migration: an existing pass became a vehicle", !!lv && lv.owner === "boss");
+  ok("migration: its assigned app moved with it", raw.prepare("SELECT COUNT(*) AS n FROM vehicle_apps WHERE vehicle_id=? AND app_id='hidden-app'").get(lv.id).n === 1);
+  ok("migration: its personal notice points at the vehicle", raw.prepare("SELECT vehicle_id FROM notices WHERE id=900").get().vehicle_id === lv.id);
+  const o = await call("/api/vehicle/sync", { method: "POST", body: { vin: "LEGACYVNX00000002" } });
+  ok("migration: an old personal notice never turns into a broadcast", !o.j.notices.some((n) => n.id === 900), JSON.stringify(o.j.notices));
+}
+
 // --- apps assigned to one vehicle
-r = await call("/api/pass/apps", { method: "POST", body: { id: id1, apps: ["hidden-app"] }, s: dist });
+const veh1 = raw.prepare("SELECT id FROM vehicles WHERE token_hash=?").get(sha(token))?.id;
+ok("a redeemed long code has exactly one vehicle row", typeof veh1 === "number" && raw.prepare("SELECT COUNT(*) AS n FROM vehicles WHERE vin=?").get(VIN).n === 1);
+r = await call("/api/vehicle/apps", { method: "POST", body: { id: veh1, apps: ["hidden-app"] }, s: dist });
 ok("distributor cannot assign apps -> 403", r.status === 403, JSON.stringify(r));
-r = await call("/api/pass/apps", { method: "POST", body: { id: id1, apps: ["../etc", "x"] }, s: admin });
+r = await call("/api/vehicle/apps", { method: "POST", body: { id: veh1, apps: ["../etc", "x"] }, s: admin });
 ok("bad app ids rejected", r.status === 400, JSON.stringify(r));
-r = await call("/api/pass/apps", { method: "POST", body: { id: id1, apps: ["hidden-app", "off-app", "public-app"] }, s: admin });
+r = await call("/api/vehicle/apps", { method: "POST", body: { id: veh1, apps: ["hidden-app", "off-app", "public-app"] }, s: admin });
 ok("admin assigns apps to the vehicle", r.j.ok === true, JSON.stringify(r));
 r = await call("/api/vehicle/sync", { method: "POST", body: { token, vin: VIN, vehicle: "neta-v" } });
 ok("vehicle receives its assigned apps (enabled ones only)", r.j.ok && r.j.apps.map((a) => a.id).sort().join() === "hidden-app,public-app", JSON.stringify(r.j));
 ok("...with the codes stripped", !JSON.stringify(r.j.apps).includes("778899") && !JSON.stringify(r.j.apps).includes("5994"), JSON.stringify(r.j.apps));
+ok("...and is told it has a pass to renew, never when it ends", r.j.entitled === true && r.j.known === true && !/expire|days|until/i.test(JSON.stringify(r.j)), JSON.stringify(r.j));
 r = await call("/api/vehicle/sync", { method: "POST", body: { token, vin: VIN2, vehicle: "neta-v" } });
-ok("same token from another VIN gets no assigned apps", r.j.ok && r.j.apps.length === 0, JSON.stringify(r.j));
+ok("same token from another VIN gets no assigned apps (but is not told to forget it)", r.j.ok && r.j.apps.length === 0 && r.j.known === true, JSON.stringify(r.j));
 r = await call("/api/vehicle/sync", { method: "POST", body: { vin: VIN, vehicle: "neta-v" } });
-ok("no token -> no assigned apps", r.j.ok && r.j.apps.length === 0, JSON.stringify(r.j));
-r = await call("/api/pass/list", { s: admin });
-ok("platform list shows the assigned apps", r.j.items.find((i) => i.id === id1).apps.length === 3 && r.j.redeem_days === 30, JSON.stringify(r.j.items.find((i) => i.id === id1)));
+ok("no token -> no assigned apps, even for the right VIN", r.j.ok && r.j.apps.length === 0, JSON.stringify(r.j));
+r = await call("/api/vehicle/list", { s: admin });
+{
+  const it = r.j.items.find((i) => i.id === veh1);
+  ok("platform lists the vehicle with its pass and apps", it && it.pass.status === "active" && it.apps.length === 3 && it.vin === VIN, JSON.stringify(it));
+  ok("the platform never receives the vehicle token", !JSON.stringify(r.j).includes(sha(token)) && !JSON.stringify(r.j).includes("token"), "leak");
+}
+r = await call("/api/vehicle/list", { s: dist2 });
+ok("another distributor does not see this vehicle", !r.j.items.some((i) => i.id === veh1), JSON.stringify(r.j.items));
 
 // --- notices
 r = await call("/api/notice/send", { method: "POST", body: { title: "Hi all", body: "Broadcast" }, s: dist });
@@ -156,17 +184,35 @@ r = await call("/api/notice/send", { method: "POST", body: { title: "", body: "x
 ok("empty title rejected", r.status === 400, JSON.stringify(r));
 r = await call("/api/notice/send", { method: "POST", body: { title: "Service\u0007 notice", body: "All  vehicles:\u0000 update tonight.", days: 3 }, s: admin });
 ok("admin broadcasts", r.j.ok === true, JSON.stringify(r)); const nAll = r.j.id;
-r = await call("/api/notice/send", { method: "POST", body: { id: id1, title: "For you", body: "Only this car" }, s: dist });
+r = await call("/api/notice/send", { method: "POST", body: { vehicle_id: veh1, title: "For you", body: "Only this car" }, s: dist });
 ok("owner sends a notice to his vehicle", r.j.ok === true, JSON.stringify(r)); const nOne = r.j.id;
-r = await call("/api/notice/send", { method: "POST", body: { id: id1, title: "x", body: "y" }, s: dist2 });
+r = await call("/api/notice/send", { method: "POST", body: { vehicle_id: veh1, title: "x", body: "y" }, s: dist2 });
 ok("dealer2 cannot message dealer1's vehicle", r.status === 404, JSON.stringify(r));
 r = await call("/api/vehicle/sync", { method: "POST", body: { token, vin: VIN, vehicle: "neta-v" } });
-ok("the vehicle gets both notices", r.j.notices.map((n) => n.id).sort().join() === [nAll, nOne].sort().join() && r.j.notices.find((n) => n.id === nOne).personal === true, JSON.stringify(r.j.notices));
+ok("the vehicle gets both notices", [nAll, nOne].every((id) => r.j.notices.some((n) => n.id === id)) && r.j.notices.find((n) => n.id === nOne).personal === true, JSON.stringify(r.j.notices));
 ok("control characters were stripped from the text", r.j.notices.find((n) => n.id === nAll).title === "Service notice" && r.j.notices.find((n) => n.id === nAll).body === "All vehicles: update tonight.", JSON.stringify(r.j.notices));
 r = await call("/api/vehicle/sync", { method: "POST", body: { vin: VIN2, vehicle: "neta-v" } });
 ok("any other vehicle gets only the broadcast", r.j.notices.length === 1 && r.j.notices[0].id === nAll, JSON.stringify(r.j.notices));
 r = await call("/api/vehicle/sync", { method: "POST", body: { token: "a".repeat(64), vin: VIN, vehicle: "neta-v" } });
-ok("a made-up token can't read a vehicle's personal notices", r.j.notices.length === 1, JSON.stringify(r.j.notices));
+ok("a made-up token can't read a vehicle's personal notices", r.j.notices.length === 1 && r.j.known === false, JSON.stringify(r.j));
+
+// --- receipts: what was seen, and when
+r = await call("/api/vehicle/sync", { method: "POST", body: { token: "a".repeat(64), vin: VIN, shown: [nOne], read: [nOne] } });
+r = await call("/api/vehicle/sync", { method: "POST", body: { vin: VIN, shown: [nOne], read: [nOne] } });
+ok("no receipt without the vehicle's own token", raw.prepare("SELECT COUNT(*) AS n FROM notice_receipts").get().n === 0);
+r = await call("/api/vehicle/sync", { method: "POST", body: { token, vin: VIN, vehicle: "neta-v", shown: [nOne, nAll, 900, 999999] } });
+ok("shown receipts are stored only for notices addressed to this vehicle", raw.prepare("SELECT COUNT(*) AS n FROM notice_receipts WHERE vehicle_id=?").get(veh1).n === 2, JSON.stringify(raw.prepare("SELECT * FROM notice_receipts").all()));
+r = await call("/api/notice/list", { s: dist });
+ok("the sender sees 'shown, not read yet'", r.j.notices.find((n) => n.id === nOne).shown_n === 1 && r.j.notices.find((n) => n.id === nOne).read_n === 0, JSON.stringify(r.j.notices));
+raw.prepare("UPDATE notice_receipts SET shown_at=1000 WHERE notice_id=?").run(nOne);
+r = await call("/api/vehicle/sync", { method: "POST", body: { token, vin: VIN, vehicle: "neta-v", shown: [nOne], read: [nOne] } });
+r = await call("/api/notice/list", { s: admin });
+{
+  const one = r.j.notices.find((n) => n.id === nOne), all = r.j.notices.find((n) => n.id === nAll);
+  ok("read receipt recorded, first 'shown' time kept", one.read_n === 1 && one.shown_ms === 1000 * 1000 && one.read_ms > 0 && one.vin === VIN, JSON.stringify(one));
+  ok("broadcast shows how many vehicles saw it", all.all === true && all.shown_n === 1 && all.read_n === 0, JSON.stringify(all));
+}
+
 raw.prepare("UPDATE notices SET expires_at=? WHERE id=?").run(nowS() - 1, nAll);
 r = await call("/api/vehicle/sync", { method: "POST", body: { vin: VIN2 } });
 ok("expired notice is no longer delivered", r.j.notices.length === 0, JSON.stringify(r.j.notices));
@@ -174,19 +220,56 @@ r = await call("/api/notice/delete", { method: "POST", body: { id: nOne }, s: di
 ok("dealer2 cannot delete dealer1's notice", r.status === 404, JSON.stringify(r));
 r = await call("/api/notice/delete", { method: "POST", body: { id: nOne }, s: dist });
 r = await call("/api/vehicle/sync", { method: "POST", body: { token, vin: VIN, vehicle: "neta-v" } });
-ok("deleted notice is gone", r.j.notices.length === 0, JSON.stringify(r.j.notices));
-await call("/api/pass/revoke", { method: "POST", body: { id: id1 }, s: admin });
+ok("deleted notice is gone, with its receipts", r.j.notices.length === 0 && raw.prepare("SELECT COUNT(*) AS n FROM notice_receipts WHERE notice_id=?").get(nOne).n === 0, JSON.stringify(r.j.notices));
+
+// --- send an app to one vehicle and see whether it was installed
+r = await call("/api/vehicle/apps", { method: "POST", body: { id: veh1, apps: [] }, s: admin });
+r = await call("/api/notice/send", { method: "POST", body: { vehicle_id: veh1, title: "App", body: "Install this", app_id: "hidden-app" }, s: dist });
+ok("distributor cannot send an app -> 403", r.status === 403, JSON.stringify(r));
+r = await call("/api/notice/send", { method: "POST", body: { title: "App", body: "Install this", app_id: "hidden-app" }, s: admin });
+ok("an app cannot be broadcast to every vehicle", r.status === 400, JSON.stringify(r));
+r = await call("/api/notice/send", { method: "POST", body: { vehicle_id: veh1, title: "App", body: "Install this", app_id: "no-such-app" }, s: admin });
+ok("unknown app rejected", r.status === 400, JSON.stringify(r));
+r = await call("/api/notice/send", { method: "POST", body: { vehicle_id: veh1, title: "App", body: "Install this", app_id: "public-app" }, s: admin });
+ok("an app with nothing published cannot be sent", r.status === 400 && /no published release/.test(r.j.error || ""), JSON.stringify(r));
+r = await call("/api/notice/send", { method: "POST", body: { vehicle_id: veh1, title: "Your app", body: "Tap Install to add it.", app_id: "hidden-app" }, s: admin });
+ok("admin sends an app to the vehicle", r.j.ok === true, JSON.stringify(r)); const nApp = r.j.id;
 r = await call("/api/vehicle/sync", { method: "POST", body: { token, vin: VIN, vehicle: "neta-v" } });
-ok("a disabled vehicle gets no assigned apps", r.j.apps.length === 0, JSON.stringify(r.j));
+ok("the car gets the notice with the app, and the app itself", r.j.notices.find((n) => n.id === nApp)?.app === "hidden-app" && r.j.apps.some((a) => a.id === "hidden-app"), JSON.stringify(r.j));
+r = await call("/api/vehicle/list", { s: admin });
+ok("platform: sent, not installed yet", r.j.items.find((i) => i.id === veh1).apps.find((a) => a.id === "hidden-app").installed_ver === null, JSON.stringify(r.j.items.find((i) => i.id === veh1)));
+r = await call("/api/vehicle/sync", { method: "POST", body: { token, vin: VIN2, installed: { "hidden-app": 12 } } });
+r = await call("/api/vehicle/sync", { method: "POST", body: { vin: VIN, installed: { "hidden-app": 12 } } });
+ok("install status can't be reported without the vehicle's token and VIN", raw.prepare("SELECT installed_ver FROM vehicle_apps WHERE vehicle_id=? AND app_id='hidden-app'").get(veh1).installed_ver === null);
+r = await call("/api/vehicle/sync", { method: "POST", body: { token, vin: VIN, vehicle: "neta-v", ver: 28, installed: { "hidden-app": 12, "public-app": 7, "../x": 1 } } });
+r = await call("/api/vehicle/list", { s: admin });
+{
+  const it = r.j.items.find((i) => i.id === veh1), a = it.apps.find((x) => x.id === "hidden-app");
+  ok("platform: installed, with version and time", a.installed_ver === 12 && a.installed_ms > 0 && a.checked_ms > 0 && it.apps.length === 1 && it.app_ver === 28, JSON.stringify(it));
+}
+r = await call("/api/notice/list", { s: admin });
+ok("the notice row shows the app as installed", r.j.notices.find((n) => n.id === nApp).installed_ver === 12, JSON.stringify(r.j.notices.find((n) => n.id === nApp)));
+r = await call("/api/vehicle/sync", { method: "POST", body: { token, vin: VIN, vehicle: "neta-v", installed: { "hidden-app": 0 } } });
+ok("an uninstall is reflected too", raw.prepare("SELECT installed_ver, installed_at FROM vehicle_apps WHERE vehicle_id=? AND app_id='hidden-app'").get(veh1).installed_ver === null);
+
+// --- a disabled vehicle keeps its messages, loses its apps, and only the admin undoes an admin's disable
+await call("/api/vehicle/disable", { method: "POST", body: { id: veh1 }, s: admin });
+r = await call("/api/vehicle/sync", { method: "POST", body: { token, vin: VIN, vehicle: "neta-v" } });
+ok("a disabled vehicle gets no assigned apps and nothing to renew", r.j.apps.length === 0 && r.j.entitled === false && r.j.known === true, JSON.stringify(r.j));
+ok("...but still receives its messages", r.j.notices.some((n) => n.id === nApp), JSON.stringify(r.j.notices));
 r = await call("/api/pass/renew", { method: "POST", body: { token, vin: VIN, vehicle: "neta-v" } });
 ok("...and stays locked", r.j.ok === false && r.j.disabled === true, JSON.stringify(r));
-r = await call("/api/pass/enable", { method: "POST", body: { id: id1 }, s: dist });
+r = await call("/api/vehicle/enable", { method: "POST", body: { id: veh1 }, s: dist });
 ok("distributor cannot undo the admin's disable -> 403", r.status === 403, JSON.stringify(r));
+r = await call("/api/pass/enable", { method: "POST", body: { id: id1 }, s: dist });
+ok("...not through the older endpoint either", r.status === 403, JSON.stringify(r));
 r = await call("/api/pass/renew", { method: "POST", body: { token, vin: VIN, vehicle: "neta-v" } });
 ok("...the vehicle is still locked", r.j.ok === false && r.j.disabled === true, JSON.stringify(r));
-r = await call("/api/pass/enable", { method: "POST", body: { id: id1 }, s: admin });
+r = await call("/api/vehicle/enable", { method: "POST", body: { id: veh1 }, s: admin });
 r = await call("/api/pass/renew", { method: "POST", body: { token, vin: VIN, vehicle: "neta-v" } });
 ok("the admin can enable it again", r.j.ok === true, JSON.stringify(r));
+r = await call("/api/vehicle/forget", { method: "POST", body: { id: veh1 }, s: admin });
+ok("a vehicle with a running pass cannot be forgotten", r.status === 400, JSON.stringify(r));
 await call("/api/pass/revoke", { method: "POST", body: { id: id1 }, s: admin });
 
 // --- expiry
@@ -210,7 +293,7 @@ ok("expired pass -> gone", r.j.ok === false && r.j.gone === true, JSON.stringify
 r = await call("/api/pass/create", { method: "POST", body: { days: 100 }, s: admin }); const c4 = r.j.code, id4 = r.j.id;
 raw.prepare("UPDATE pass_codes SET redeem_by=? WHERE id=?").run(nowS() - 1, id4);
 r = await call("/api/pass/redeem", { method: "POST", body: { code: c4, vin: VIN }, ip: "5.5.5.5" });
-ok("code not typed within 72h -> refused", r.j.ok === false, JSON.stringify(r));
+ok("code not typed within its window -> refused", r.j.ok === false, JSON.stringify(r));
 r = await call("/api/pass/create", { method: "POST", body: { days: 100 }, s: admin }); const c5 = r.j.code, id5 = r.j.id;
 await call("/api/pass/revoke", { method: "POST", body: { id: id5 }, s: admin });
 r = await call("/api/pass/redeem", { method: "POST", body: { code: c5, vin: VIN }, ip: "5.5.5.6" });
@@ -269,5 +352,170 @@ raw.exec("DROP TRIGGER boom");
 ok("failed pass insert -> not ok, code NOT burned", r.j.ok === false && raw.prepare("SELECT used_at FROM pass_codes WHERE id=?").get(idKeep).used_at === null, JSON.stringify(r.j));
 r = await call("/api/pass/redeem", { method: "POST", body: { code: cKeep, vin: VIN, vehicle: "neta-v" }, ip: "7.7.7.4" });
 ok("...and the same code still works afterwards", r.j.ok === true, JSON.stringify(r.j));
+
+// =====================================================================================
+// Vehicles that only ever use DAILY codes (store 4.1+, versionCode 28)
+// =====================================================================================
+const daily = (code, by = "dealer1") => raw.prepare("INSERT OR REPLACE INTO factory_codes (code, vin, created_by, created_at, expires_at, used_at) VALUES (?, NULL, ?, ?, ?, NULL)").run(code, by, nowS(), nowS() + 86400);
+const VIN3 = "LDAYCAR0000000003", DEV3 = "dailydevice0003";
+const keys = (o) => Object.keys(o).sort().join();
+
+// --- old stores get exactly the answers they always got
+daily("111111");
+r = await call("/api/factory-pass/verify", { method: "POST", body: { code: "111111", vin: VIN3, vehicle: "neta-v" }, ip: "3.1.1.1" });
+ok("3.5 / 4.0 daily verify: same fields as before, no token", r.j.ok === true && keys(r.j) === "factory_code,ok,valid_until", keys(r.j));
+ok("...and no vehicle row is created for them", raw.prepare("SELECT COUNT(*) AS n FROM vehicles WHERE vin=?").get(VIN3).n === 0);
+r = await call("/api/pass/create", { method: "POST", body: { days: 100 }, s: admin });
+r = await call("/api/pass/redeem", { method: "POST", body: { code: r.j.code, vin: "L4ZCLNT0000000040", vehicle: "neta-v", device: "device40device40" }, ip: "3.1.1.2" });
+ok("4.0 redeem: same fields as before", r.j.ok === true && keys(r.j) === "factory_code,ok,token,valid_until", keys(r.j));
+const tok40 = r.j.token;
+r = await call("/api/pass/renew", { method: "POST", body: { token: tok40, vin: "L4ZCLNT0000000040", vehicle: "neta-v", device: "device40device40" } });
+ok("4.0 renew: same fields as before", r.j.ok === true && keys(r.j) === "factory_code,ok,valid_until", keys(r.j));
+r = await call("/api/vehicle/sync", { method: "POST", body: { token: tok40, vin: "L4ZCLNT0000000040", vehicle: "neta-v", device: "device40device40" } });
+ok("4.0 sync still answers with notices and apps lists", r.j.ok === true && Array.isArray(r.j.notices) && Array.isArray(r.j.apps), JSON.stringify(r.j));
+ok("a 4.0 long-pass car is a vehicle on the platform too", raw.prepare("SELECT COUNT(*) AS n FROM vehicles WHERE vin='L4ZCLNT0000000040'").get().n === 1);
+r = await call("/api/pass/renew", { method: "POST", body: { token: "b".repeat(64), vin: VIN3 } });
+ok("4.0 renew with an unknown token: still 'gone'", r.j.ok === false && r.j.gone === true && keys(r.j) === "gone,ok", JSON.stringify(r.j));
+
+// --- a 4.1 store gets a vehicle token the first time a daily code is accepted
+r = await call("/api/factory-pass/verify", { method: "POST", body: { code: "000001", vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28 }, ip: "3.1.1.3" });
+ok("a wrong daily code gives no token and no vehicle", r.j.ok === false && !("token" in r.j) && raw.prepare("SELECT COUNT(*) AS n FROM vehicles WHERE vin=?").get(VIN3).n === 0, JSON.stringify(r.j));
+daily("222222");
+r = await call("/api/factory-pass/verify", { method: "POST", body: { code: "222222", vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28 }, ip: "3.1.1.3" });
+ok("4.1 daily verify: code accepted and a vehicle token issued", r.j.ok === true && /^[a-f0-9]{64}$/.test(r.j.token || "") && r.j.factory_code === "FC-" + VIN3, JSON.stringify(r.j));
+const dTok = r.j.token;
+const veh3 = raw.prepare("SELECT * FROM vehicles WHERE vin=?").get(VIN3);
+ok("the vehicle is recorded with its distributor, hash only", veh3 && veh3.owner === "dealer1" && veh3.token_hash === sha(dTok) && veh3.app_ver === 28 && !JSON.stringify(veh3).includes(dTok), JSON.stringify(veh3));
+daily("333333", "dealer2");
+r = await call("/api/factory-pass/verify", { method: "POST", body: { code: "333333", vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28, token: dTok }, ip: "3.1.1.3" });
+ok("next day's code: same vehicle row, no new token", r.j.ok === true && !("token" in r.j) && raw.prepare("SELECT COUNT(*) AS n FROM vehicles WHERE vin=?").get(VIN3).n === 1, JSON.stringify(r.j));
+ok("...and it now belongs to the distributor who issued that code", raw.prepare("SELECT owner FROM vehicles WHERE id=?").get(veh3.id).owner === "dealer2");
+daily("444444");
+r = await call("/api/factory-pass/verify", { method: "POST", body: { code: "444444", vin: "LCLNEDCAR00000004", vehicle: "neta-v", device: "clonedevice0004", ver: 28, token: dTok }, ip: "3.1.1.4" });
+ok("a copied token on another car: that car gets its own row and token", r.j.ok === true && /^[a-f0-9]{64}$/.test(r.j.token || "") && r.j.token !== dTok && raw.prepare("SELECT COUNT(*) AS n FROM vehicles WHERE vin='LCLNEDCAR00000004'").get().n === 1, JSON.stringify(r.j));
+daily("555555");
+await call("/api/factory-pass/verify", { method: "POST", body: { code: "555555", vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28, token: dTok }, ip: "3.1.1.3" });   // back to dealer1
+
+// --- the platform reaches a daily-code vehicle exactly like a long-pass one
+r = await call("/api/vehicle/sync", { method: "POST", body: { token: dTok, vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28 } });
+ok("daily vehicle sync: known, nothing to renew", r.j.known === true && r.j.entitled === false, JSON.stringify(r.j));
+r = await call("/api/pass/renew", { method: "POST", body: { token: dTok, vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28 } });
+ok("4.1 renew with no pass: not entitled, token kept", r.j.ok === false && r.j.gone === false && r.j.entitled === false, JSON.stringify(r.j));
+r = await call("/api/vehicle/list", { s: dist });
+ok("its distributor sees it as a daily-code vehicle", r.j.items.some((i) => i.id === veh3.id && i.pass === null && i.code_ms > 0), JSON.stringify(r.j.items));
+r = await call("/api/notice/send", { method: "POST", body: { vehicle_id: veh3.id, title: "Daily car", body: "Hello" }, s: dist });
+ok("notice to a daily-code vehicle", r.j.ok === true, JSON.stringify(r)); const nD = r.j.id;
+r = await call("/api/notice/send", { method: "POST", body: { vehicle_id: veh3.id, title: "Try this", body: "Tap Install", app_id: "hidden-app" }, s: admin });
+const nDA = r.j.id;
+r = await call("/api/vehicle/sync", { method: "POST", body: { token: dTok, vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28, shown: [nD], installed: { "hidden-app": 5 } } });
+ok("daily vehicle receives its notice and its app", r.j.notices.some((n) => n.id === nD) && r.j.notices.find((n) => n.id === nDA)?.app === "hidden-app" && r.j.apps.some((a) => a.id === "hidden-app"), JSON.stringify(r.j));
+r = await call("/api/vehicle/sync", { method: "POST", body: { vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28 } });
+ok("claiming the VIN without the token gets none of it", !r.j.notices.some((n) => n.id === nD || n.id === nDA) && r.j.apps.length === 0, JSON.stringify(r.j));
+r = await call("/api/vehicle/list", { s: admin });
+ok("install confirmed for the daily vehicle", r.j.items.find((i) => i.id === veh3.id).apps.find((a) => a.id === "hidden-app").installed_ver === 5, JSON.stringify(r.j.items.find((i) => i.id === veh3.id)));
+r = await call("/api/notice/list", { s: dist });
+ok("receipt from the daily vehicle", r.j.notices.find((n) => n.id === nD).shown_n === 1, JSON.stringify(r.j.notices.find((n) => n.id === nD)));
+
+// --- give a long pass from the platform, no code typed in the car
+r = await call("/api/vehicle/pass", { method: "POST", body: { id: veh3.id, days: 100 }, s: dist2 });
+ok("another distributor cannot give this vehicle a pass", r.status === 404, JSON.stringify(r));
+raw.prepare("DELETE FROM pass_grants").run();
+r = await call("/api/vehicle/pass", { method: "POST", body: { id: veh3.id, days: 100 }, s: dist });
+ok("a distributor without a long-code grant cannot -> 403", r.status === 403, JSON.stringify(r));
+r = await call("/api/vehicle/pass", { method: "POST", body: { id: veh3.id, days: 0 }, s: admin });
+ok("nonsense length rejected", r.status === 403, JSON.stringify(r));
+r = await call("/api/pass/grants", { method: "POST", body: { username: "dealer1", max_days: 100, quota: 1 }, s: admin });
+const used0 = raw.prepare("SELECT COUNT(*) AS n FROM pass_codes WHERE created_by='dealer1' AND cancelled_at IS NULL").get().n;
+raw.prepare("UPDATE pass_grants SET quota=? WHERE username='dealer1'").run(used0 + 1);
+r = await call("/api/vehicle/pass", { method: "POST", body: { id: veh3.id, days: 300 }, s: dist });
+ok("distributor limited to his allowed length", r.status === 403, JSON.stringify(r));
+r = await call("/api/vehicle/pass", { method: "POST", body: { id: veh3.id, days: 100 }, s: dist });
+ok("distributor with a grant gives his vehicle 100 days", r.j.ok === true && r.j.mode === "granted", JSON.stringify(r));
+r = await call("/api/pass/list", { s: dist });
+ok("...and it used up his quota", r.j.allow.left === 0, JSON.stringify(r.j.allow));
+ok("a granted pass never shows a typeable code", !r.j.items.some((i) => i.code && /^g-/.test(i.code)), "leak");
+r = await call("/api/vehicle/sync", { method: "POST", body: { token: dTok, vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28 } });
+ok("the car learns it has a pass (no date)", r.j.entitled === true && !/expire|days|until/i.test(JSON.stringify(r.j)), JSON.stringify(r.j));
+r = await call("/api/pass/renew", { method: "POST", body: { token: dTok, vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28 } });
+ok("...and renews with the token it already had, one day at a time", r.j.ok === true && r.j.valid_until - Date.now() <= 24 * 3600 * 1000 && r.j.factory_code === "FC-" + VIN3, JSON.stringify(r.j));
+r = await call("/api/pass/renew", { method: "POST", body: { token: dTok, vin: VIN2, vehicle: "neta-v", device: "x", ver: 28 } });
+ok("the granted pass is tied to that vehicle", r.j.ok === false, JSON.stringify(r.j));
+r = await call("/api/pass/redeem", { method: "POST", body: { code: raw.prepare("SELECT code FROM pass_codes WHERE code LIKE 'g-%'").get().code, vin: VIN2 }, ip: "3.1.1.9" });
+ok("the internal grant code can't be typed anywhere", r.j.ok === false, JSON.stringify(r));
+
+// --- extend
+const exp0 = raw.prepare("SELECT expires_at FROM passes WHERE token_hash=?").get(sha(dTok)).expires_at;
+r = await call("/api/vehicle/pass", { method: "POST", body: { id: veh3.id, days: 30 }, s: dist });
+ok("extending is the admin's call -> 403", r.status === 403, JSON.stringify(r));
+r = await call("/api/vehicle/pass", { method: "POST", body: { id: veh3.id, days: 30 }, s: admin });
+ok("admin adds 30 days", r.j.ok && r.j.mode === "extended" && raw.prepare("SELECT expires_at FROM passes WHERE token_hash=?").get(sha(dTok)).expires_at === exp0 + 30 * 86400, JSON.stringify(r));
+for (let i = 0; i < 4; i++) await call("/api/vehicle/pass", { method: "POST", body: { id: veh3.id, days: 400 }, s: admin });
+ok("a pass can never end more than 800 days ahead", raw.prepare("SELECT expires_at FROM passes WHERE token_hash=?").get(sha(dTok)).expires_at <= nowS() + 800 * 86400 + 5);
+
+// --- when the pass ends the car is a daily-code vehicle again, same identity
+raw.prepare("UPDATE passes SET expires_at=? WHERE token_hash=?").run(nowS() - 5, sha(dTok));
+r = await call("/api/pass/renew", { method: "POST", body: { token: dTok, vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28 } });
+ok("4.1: ended pass -> not entitled, keeps its token", r.j.ok === false && r.j.gone === false && r.j.entitled === false, JSON.stringify(r.j));
+r = await call("/api/pass/renew", { method: "POST", body: { token: dTok, vin: VIN3, vehicle: "neta-v", device: DEV3 } });
+ok("4.0 shape: ended pass -> gone, as before", r.j.gone === true, JSON.stringify(r.j));
+r = await call("/api/vehicle/sync", { method: "POST", body: { token: dTok, vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28 } });
+ok("still known, still gets its notices", r.j.known === true && r.j.entitled === false && r.j.notices.some((n) => n.id === nD), JSON.stringify(r.j));
+r = await call("/api/vehicle/pass", { method: "POST", body: { id: veh3.id, days: 50 }, s: admin });
+ok("a new pass can be given after the old one ended", r.j.ok && r.j.mode === "granted", JSON.stringify(r));
+r = await call("/api/pass/renew", { method: "POST", body: { token: dTok, vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28 } });
+ok("...and the same token renews it", r.j.ok === true, JSON.stringify(r.j));
+
+// --- typing a long code on a car that already has a vehicle token keeps ONE row
+r = await call("/api/pass/create", { method: "POST", body: { days: 300 }, s: admin });
+r = await call("/api/pass/redeem", { method: "POST", body: { code: r.j.code, vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28, token: dTok }, ip: "3.1.1.3" });
+const dTok2 = r.j.token;
+ok("long code on a known car: new token, same vehicle row", r.j.ok && dTok2 !== dTok && raw.prepare("SELECT COUNT(*) AS n FROM vehicles WHERE vin=?").get(VIN3).n === 1 && raw.prepare("SELECT token_hash FROM vehicles WHERE id=?").get(veh3.id).token_hash === sha(dTok2), JSON.stringify(r.j));
+r = await call("/api/vehicle/sync", { method: "POST", body: { token: dTok2, vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28 } });
+ok("...its notices and apps followed it", r.j.entitled === true && r.j.notices.some((n) => n.id === nD) && r.j.apps.some((a) => a.id === "hidden-app"), JSON.stringify(r.j));
+r = await call("/api/vehicle/sync", { method: "POST", body: { token: dTok, vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28 } });
+ok("the old token no longer reaches the vehicle's notices", !r.j.notices.some((n) => n.id === nD), JSON.stringify(r.j));
+
+// --- forget a stale row
+r = await call("/api/vehicle/forget", { method: "POST", body: { id: veh3.id }, s: dist });
+ok("only the admin forgets vehicles", r.status === 403, JSON.stringify(r));
+const cloneId = raw.prepare("SELECT id FROM vehicles WHERE vin='LCLNEDCAR00000004'").get().id;
+r = await call("/api/vehicle/forget", { method: "POST", body: { id: cloneId }, s: admin });
+ok("admin forgets a stale vehicle row", r.j.ok === true && raw.prepare("SELECT COUNT(*) AS n FROM vehicles WHERE id=?").get(cloneId).n === 0, JSON.stringify(r));
+
+// --- the vehicles tables missing must never break a valid code (deploy-order safety)
+raw.exec("ALTER TABLE vehicles RENAME TO vehicles_gone");
+daily("666666");
+r = await call("/api/factory-pass/verify", { method: "POST", body: { code: "666666", vin: VIN3, vehicle: "neta-v", device: DEV3, ver: 28, token: dTok2 }, ip: "3.1.1.3" });
+ok("daily code still accepted if vehicle bookkeeping fails", r.j.ok === true, JSON.stringify(r.j));
+r = await call("/api/pass/create", { method: "POST", body: { days: 100 }, s: admin });
+r = await call("/api/pass/redeem", { method: "POST", body: { code: r.j.code, vin: "LNBKKEEPNG0000001", vehicle: "neta-v", ver: 28 }, ip: "3.1.1.8" });
+ok("long code still accepted if vehicle bookkeeping fails", r.j.ok === true && !!r.j.token, JSON.stringify(r.j));
+raw.exec("ALTER TABLE vehicles_gone RENAME TO vehicles");
+
+// --- "known: false" makes a 4.1 car drop its identity, so it must never be a false alarm
+{
+  daily("777001");
+  const KV = "LNBKN0WN000000001", KD = "known-dev-0001";
+  let k = await call("/api/factory-pass/verify", { method: "POST", body: { code: "777001", vin: KV, vehicle: "neta-v", device: KD, ver: 28 }, ip: "3.2.1.1" });
+  const kTok = k.j.token;
+  ok("known-check car got a token", k.j.ok === true && /^[a-f0-9]{64}$/.test(kTok || ""), JSON.stringify(k.j));
+  k = await call("/api/vehicle/sync", { method: "POST", body: { token: kTok, vin: KV, device: KD, ver: 28 }, ip: "3.2.1.1" });
+  ok("sync with the right VIN: known", k.j.ok === true && k.j.known === true, JSON.stringify(k.j));
+  k = await call("/api/vehicle/sync", { method: "POST", body: { token: kTok, vin: "", device: KD, ver: 28 }, ip: "3.2.1.1" });
+  ok("sync before the VIN is readable: still known (token is kept)", k.j.ok === true && k.j.known === true, JSON.stringify(k.j));
+  k = await call("/api/vehicle/sync", { method: "POST", body: { token: kTok, vin: "LNBKN0WN000000009", device: "other-dev-0009", ver: 28 }, ip: "3.2.1.2" });
+  ok("sync from another car with a copied token: known, but gets nothing personal", k.j.known === true && k.j.entitled === false && (k.j.apps || []).length === 0, JSON.stringify(k.j));
+  k = await call("/api/vehicle/sync", { method: "POST", body: { token: "ab".repeat(32), vin: KV, device: KD, ver: 28 }, ip: "3.2.1.1" });
+  ok("a token the platform never issued: known false", k.j.ok === true && k.j.known === false, JSON.stringify(k.j));
+  raw.exec("ALTER TABLE vehicles RENAME TO vehicles_gone");
+  let threw = false, ans = null;
+  try { ans = await call("/api/vehicle/sync", { method: "POST", body: { token: kTok, vin: KV, device: KD, ver: 28 }, ip: "3.2.1.1" }); } catch (_e) { threw = true; }
+  ok("a database error during sync never says known:false", threw || (ans.status >= 500) || (ans.j && ans.j.ok !== true) || (ans.j && ans.j.known !== false), JSON.stringify(ans && ans.j));
+  raw.exec("ALTER TABLE vehicles_gone RENAME TO vehicles");
+  k = await call("/api/pass/renew", { method: "POST", body: { token: kTok, vin: KV, device: KD, ver: 28 }, ip: "3.2.1.1" });
+  ok("renew on a daily-code car: not entitled, token not declared gone", k.j.ok === false && k.j.gone === false && k.j.entitled === false, JSON.stringify(k.j));
+}
+
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

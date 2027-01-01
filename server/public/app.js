@@ -503,56 +503,158 @@ async function getFactoryPass() {
   } finally { btn.disabled = false; btn.textContent = "Generate code"; }
 }
 
-// ---- LONG PASSES (100 / 300 days; the end date is shown here only, never in the car) ----
-const LP_STATUS = {
-  pending: ["Waiting to be typed", "on"], active: ["Active", "on"], expired: ["Expired", "off"],
-  disabled: ["Disabled", "off"], cancelled: ["Cancelled", "off"], unused: ["Never used", "off"],
-};
-const LP_COLS = 10;
+// ---- CARS & LONG PASSES (the end date is shown here only, never in the car) ----
+const LP_STATUS = { pending: ["Waiting to be typed", "on"], cancelled: ["Cancelled", "off"], unused: ["Never used", "off"] };
+const STORE_VER = { 27: "4.0", 28: "4.1" };
+const storeVer = (vc) => (vc ? "v" + (STORE_VER[vc] || "? (" + vc + ")") : "v4.0 or older");
+const appName = (id) => { const a = (DATA.apps.apps || []).find((x) => x.id === id); return a ? a.name : id; };
+const fmtTime = (ms) => (ms ? new Date(ms).toLocaleString() : "—");
+const fmtDay = (ms) => (ms ? new Date(ms).toLocaleDateString() : "—");
+// 5 minutes of slack: a clock a little behind the server must not show "101 days" for a fresh 100-day pass
+const daysLeft = (ms) => Math.max(0, Math.ceil((ms - Date.now() - 300000) / 86400000));
+let CARS = [], LP_ALLOW = { days: [], left: 0 };
+
+// One inline editor at a time, opened right under the row it belongs to.
 function lpEditorRow(after, build) {
   document.querySelectorAll("tr.lp-edit").forEach((x) => x.remove());
-  const tr = el("tr", { className: "lp-edit" }); const td = el("td"); td.colSpan = LP_COLS; td.style.background = "var(--bg)";
+  const tr = el("tr", { className: "lp-edit" }); const td = el("td"); td.colSpan = after.children.length; td.style.background = "var(--bg)";
   build(td); tr.appendChild(td); after.after(tr);
 }
-function lpAppsEditor(row, c) {
+const vhLabel = (v) => esc(v.vin || "this vehicle") + (v.model ? " (" + esc(v.model) + ")" : "");
+const sortedApps = () => [...(DATA.apps.apps || [])].filter((a) => a.enabled !== false)
+  .sort((a, b) => (b.private ? 1 : 0) - (a.private ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+
+function vhAppsEditor(row, v) {
   lpEditorRow(row, (td) => {
-    const chosen = new Set(c.apps || []);
-    const apps = [...(DATA.apps.apps || [])].sort((a, b) => (b.private ? 1 : 0) - (a.private ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
-    td.innerHTML = `<div style="font-weight:600;margin-bottom:6px;">Apps shown to ${esc(c.vin || "this vehicle")} only</div>
-      <div class="muted" style="font-size:12px;margin-bottom:8px;">Ticked apps appear in this vehicle's store on top of the public list. Hidden apps are marked 🔒.</div>
+    const chosen = new Set((v.apps || []).map((a) => a.id));
+    td.innerHTML = `<div style="font-weight:600;margin-bottom:6px;">Apps shown to ${vhLabel(v)} only</div>
+      <div class="muted" style="font-size:12px;margin-bottom:8px;">Ticked apps appear in this vehicle's store on top of the public list, with no message. Hidden apps are marked 🔒.</div>
       <div id="lpa-box" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 14px;max-height:260px;overflow:auto;"></div>
       <div class="row" style="margin-top:10px;gap:8px;"><button class="primary" id="lpa-save">Save</button><button id="lpa-cancel">Close</button></div>`;
     const box = td.querySelector("#lpa-box");
-    for (const a of apps) {
+    for (const a of sortedApps()) {
       const l = el("label"); l.style.cssText = "display:flex;gap:6px;align-items:center;";
-      const cb = el("input", { type: "checkbox", value: a.id, checked: chosen.has(a.id) });
-      l.appendChild(cb); l.appendChild(el("span", { textContent: (a.private ? "🔒 " : "") + a.name })); box.appendChild(l);
+      l.appendChild(el("input", { type: "checkbox", value: a.id, checked: chosen.has(a.id) }));
+      l.appendChild(el("span", { textContent: (a.private ? "🔒 " : "") + a.name })); box.appendChild(l);
     }
     td.querySelector("#lpa-cancel").onclick = () => td.parentElement.remove();
     td.querySelector("#lpa-save").onclick = async () => {
       const ids = [...box.querySelectorAll("input:checked")].map((x) => x.value);
-      try { await api("/api/pass/apps", { method: "POST", body: { id: c.id, apps: ids } }); flash(`Saved: ${ids.length} app(s) for this vehicle`); loadLongPasses(); }
+      try { await api("/api/vehicle/apps", { method: "POST", body: { id: v.id, apps: ids } }); flash(`Saved: ${ids.length} app(s) for this vehicle`); loadCars(); }
       catch (e) { flash(e.message, "err"); }
     };
   });
 }
-function lpNotifyEditor(row, c) {
+// A message to one vehicle. With withApp it carries one app: the car shows an Install
+// button and reports back when the app is installed.
+function vhNotifyEditor(row, v, withApp) {
   lpEditorRow(row, (td) => {
-    td.innerHTML = `<div style="font-weight:600;margin-bottom:6px;">Message to ${esc(c.vin || "this vehicle")}</div>
+    td.innerHTML = `<div style="font-weight:600;margin-bottom:6px;">${withApp ? "Send an app to" : "Message to"} ${vhLabel(v)}</div>
+      ${withApp ? `<label class="field" style="margin-bottom:8px;max-width:420px;"><span>App — the car shows it with an Install button</span><select id="lpn-app"></select></label>` : ""}
       <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end;">
         <label class="field" style="flex:1;min-width:200px;"><span>Title</span><input id="lpn-title" maxlength="80" autocomplete="off" /></label>
-        <label class="field" style="width:120px;"><span>Show for (days)</span><input id="lpn-days" type="number" min="1" max="90" value="7" /></label>
+        <label class="field" style="width:120px;"><span>Show for (days)</span><input id="lpn-days" type="number" min="1" max="90" value="${withApp ? 30 : 7}" /></label>
       </div>
       <label class="field" style="margin-top:8px;"><span>Message</span><textarea id="lpn-body" rows="3" maxlength="600" style="width:100%;"></textarea></label>
       <div class="row" style="margin-top:10px;gap:8px;"><button class="primary" id="lpn-send">Send</button><button id="lpn-cancel">Close</button></div>`;
+    const sel = td.querySelector("#lpn-app");
+    if (sel) {
+      for (const a of sortedApps()) sel.appendChild(el("option", { value: a.id, textContent: (a.private ? "🔒 " : "") + a.name }));
+      const fill = () => { td.querySelector("#lpn-title").value = "New app for you"; td.querySelector("#lpn-body").value = `${appName(sel.value)} is ready for your vehicle. Tap Install.`; };
+      sel.onchange = fill; fill();
+    }
     td.querySelector("#lpn-cancel").onclick = () => td.parentElement.remove();
     td.querySelector("#lpn-send").onclick = async () => {
+      const body = { vehicle_id: v.id, title: td.querySelector("#lpn-title").value, body: td.querySelector("#lpn-body").value, days: td.querySelector("#lpn-days").value };
+      if (sel) body.app_id = sel.value;
+      try { await api("/api/notice/send", { method: "POST", body }); flash(sel ? "App sent to the vehicle" : "Message sent to the vehicle"); td.parentElement.remove(); loadCars(); loadNotices(); }
+      catch (e) { flash(e.message, "err"); }
+    };
+  });
+}
+// Give a long pass from here (nothing is typed in the car), or add days to a running one.
+function vhPassEditor(row, v) {
+  const running = v.pass && v.pass.status !== "expired";
+  lpEditorRow(row, (td) => {
+    const admin = ME.role === "admin";
+    const input = admin
+      ? `<input id="lpp-days" type="number" min="1" max="400" value="${running ? 30 : 100}" style="width:110px;" />`
+      : `<select id="lpp-days">${(LP_ALLOW.days || []).map((d) => `<option value="${d}">${d} days</option>`).join("")}</select>`;
+    td.innerHTML = `<div style="font-weight:600;margin-bottom:6px;">${running ? "Add days to the long pass of" : "Give a long pass to"} ${vhLabel(v)}</div>
+      <div class="muted" style="font-size:12px;margin-bottom:8px;">${running
+        ? `It now ends on ${fmtDay(v.pass.expires_ms)} (${daysLeft(v.pass.expires_ms)} days left).`
+        : "Nothing is typed in the car: it unlocks by itself the next time the store is opened with internet, and stays unlocked without daily codes."}
+        The car never shows when the pass ends.${(v.app_ver || 0) < 28 && !running ? '<div style="color:var(--no);margin-top:4px;">This car runs store v4.0 or older: it may not pick the pass up until it is updated to v4.1. Give it a long code to type instead.</div>' : ""}</div>
+      <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap;">
+        <label class="field"><span>${running ? "Days to add" : "Days"}</span>${input}</label>
+        <button class="primary" id="lpp-save">${running ? "Add days" : "Give long pass"}</button><button id="lpp-cancel">Close</button>
+      </div>`;
+    td.querySelector("#lpp-cancel").onclick = () => td.parentElement.remove();
+    td.querySelector("#lpp-save").onclick = async () => {
+      const days = parseInt(td.querySelector("#lpp-days").value, 10);
+      if (!confirm(running ? `Add ${days} days to this vehicle's long pass?` : `Give this vehicle a ${days}-day long pass?`)) return;
       try {
-        await api("/api/notice/send", { method: "POST", body: { id: c.id, title: td.querySelector("#lpn-title").value, body: td.querySelector("#lpn-body").value, days: td.querySelector("#lpn-days").value } });
-        flash("Message sent to the vehicle"); td.parentElement.remove(); loadNotices();
+        const r = await api("/api/vehicle/pass", { method: "POST", body: { id: v.id, days } });
+        flash(`${r.mode === "extended" ? "Days added" : "Long pass given"} — now ends ${fmtDay(r.expires_ms)}`); loadLongPasses();
       } catch (e) { flash(e.message, "err"); }
     };
   });
+}
+function renderCars() {
+  const box = $("#vh-list"); if (!box) return;
+  const f = $("#vh-filter").value, q = $("#vh-find").value.trim().toLowerCase();
+  const live = (v) => v.pass && v.pass.status !== "expired";
+  const rows = CARS.filter((v) =>
+    (f === "all" || (f === "long" && live(v)) || (f === "daily" && !live(v)) ||
+     (f === "ending" && live(v) && daysLeft(v.pass.expires_ms) <= 30) || (f === "old" && (v.app_ver || 0) < 28)) &&
+    (!q || (v.vin + " " + v.model).toLowerCase().includes(q)));
+  $("#vh-count").textContent = `${rows.length} of ${CARS.length} vehicle(s)`;
+  if (!rows.length) { box.innerHTML = `<span class="muted">${CARS.length ? "No vehicle matches." : "No vehicles yet. A vehicle appears here the first time it accepts a code on store v4.1 or newer."}</span>`; return; }
+  const admin = ME.role === "admin";
+  const t = el("table");
+  t.innerHTML = `<tr><th>Vehicle</th><th>Access</th><th>By</th><th>Store</th><th>Last seen</th><th>Apps sent</th><th></th></tr>`;
+  for (const v of rows) {
+    const p = v.pass, isLive = live(v);
+    let access;
+    if (isLive) {
+      const left = daysLeft(p.expires_ms);
+      access = `<span class="pill ${p.status === "active" ? "on" : "off"}">${p.status === "active" ? "Long pass" : "Disabled"}</span>
+        <div style="font-size:12px;margin-top:3px;">ends ${fmtDay(p.expires_ms)} <span class="${left <= 30 ? "" : "muted"}" ${left <= 30 ? 'style="color:var(--no);font-weight:600;"' : ""}>(${left} d left)</span></div>
+        ${p.status === "disabled" && p.disabled_by ? `<small class="muted">disabled by ${esc(p.disabled_by)}</small>` : ""}`;
+    } else {
+      access = `<span class="pill uploader">Daily codes</span><div class="muted" style="font-size:12px;margin-top:3px;">last code ${fmtDay(v.code_ms)}${p ? "<br>long pass ended " + fmtDay(p.expires_ms) : ""}</div>`;
+    }
+    const apps = (v.apps || []).map((a) => `<div>${esc(appName(a.id))} ${a.installed_ver
+      ? `<span class="pill on" title="reported by the car ${esc(fmtTime(a.checked_ms))}">installed</span>`
+      : (v.app_ver || 0) < 28 ? `<span class="pill off" title="Store v4.0 or older does not report installs">not reported</span>`
+      : `<span class="pill uploader" title="${a.checked_ms ? "the car last reported " + esc(fmtTime(a.checked_ms)) : "the car has not reported yet"}">not installed</span>`}</div>`).join("");
+    const tr = el("tr");
+    tr.innerHTML = `<td><b>${esc(v.vin || "no VIN (device-locked)")}</b>${v.same_vin ? ' <span class="pill off" title="More than one head unit reports this VIN">same VIN twice</span>' : ""}<br><small class="muted">${esc(v.model || "")}</small></td>
+      <td>${access}</td>
+      <td class="muted">${esc(isLive ? p.by : v.owner)}</td>
+      <td class="muted" style="font-size:12px;">${esc(storeVer(v.app_ver))}</td>
+      <td class="muted" style="font-size:12px;">${fmtTime(v.last_seen_ms)}</td>
+      <td style="font-size:12px;">${apps || '<span class="muted">—</span>'}</td><td style="white-space:nowrap;"></td>`;
+    const cell = tr.lastElementChild;
+    const btn = (text, cls, fn) => { const b = el("button", { textContent: text, className: cls || "" }); b.style.marginRight = "6px"; b.onclick = fn; cell.appendChild(b); };
+    const act = async (path, question, done) => {
+      if (question && !confirm(question)) return;
+      try { await api(path, { method: "POST", body: { id: v.id } }); if (done) flash(done); loadCars(); } catch (e) { flash(e.message, "err"); }
+    };
+    if (isLive ? admin : (admin || (LP_ALLOW.days || []).length > 0)) btn(isLive ? "Add days" : "Long pass", "", () => vhPassEditor(tr, v));
+    btn("Notify", "", () => vhNotifyEditor(tr, v, false));
+    if (admin) { btn("Send app", "", () => vhNotifyEditor(tr, v, true)); btn("Apps", "", () => vhAppsEditor(tr, v)); }
+    if (isLive && p.status === "active") btn("Disable", "danger", () => act("/api/vehicle/disable", "Disable this vehicle? It locks again within a day. You can enable it later without a new code.", "Vehicle disabled"));
+    if (isLive && p.status === "disabled") btn("Enable", "primary", () => act("/api/vehicle/enable", null, "Vehicle enabled — it unlocks the next time the store opens"));
+    if (admin && !isLive) btn("Forget", "danger", () => act("/api/vehicle/forget", "Remove this vehicle from the list, with its messages and app list? It comes back the next time it accepts a code.", "Vehicle removed"));
+    t.appendChild(tr);
+  }
+  box.innerHTML = ""; box.appendChild(t);
+}
+async function loadCars() {
+  const box = $("#vh-list"); if (!box) return;
+  try { const r = await api("/api/vehicle/list"); CARS = r.items || []; LP_ALLOW = r.allow || LP_ALLOW; renderCars(); }
+  catch (e) { box.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
 }
 async function loadLongPasses() {
   const box = $("#lp-list"); if (!box) return;
@@ -563,45 +665,29 @@ async function loadLongPasses() {
     $("#lp-mint").classList.toggle("hidden", !can);
     $("#lp-none").classList.toggle("hidden", can || ME.role === "admin");
     $("#lp-days").innerHTML = (r.allow.days || []).map((d) => `<option value="${d}">${d} days</option>`).join("");
-    $("#lp-quota").textContent = r.allow.left === null ? "" : `${r.allow.left} long code(s) left on your quota`;
-    if (!r.items.length) { box.innerHTML = `<span class="muted">No long passes yet.</span>`; }
+    $("#lp-quota").textContent = r.allow.left === null ? "" : `${r.allow.left} long pass(es) left on your quota`;
+    const items = r.items.filter((c) => LP_STATUS[c.status] && !c.granted);
+    if (!items.length) { box.innerHTML = `<span class="muted">No unused long codes.</span>`; }
     else {
-      const fmt = (ms) => ms ? new Date(ms).toLocaleString() : "—";
-      const day = (ms) => ms ? new Date(ms).toLocaleDateString() : "—";
       const t = el("table");
-      t.innerHTML = `<tr><th>Status</th><th>Code</th><th>Days</th><th>Vehicle</th><th>By</th><th>Activated</th><th>Ends</th><th>Last seen</th><th>Apps</th><th></th></tr>`;
-      for (const c of r.items) {
-        const [label, cls] = LP_STATUS[c.status] || [c.status, "off"];
-        const onCar = c.status === "active" || c.status === "disabled";
-        const left = onCar ? Math.max(0, Math.ceil((c.expires_ms - Date.now()) / 86400000)) : null;
+      t.innerHTML = `<tr><th>Status</th><th>Code</th><th>Days</th><th>For</th><th>By</th><th>Created</th><th>Type before</th><th></th></tr>`;
+      for (const c of items) {
+        const [label, cls] = LP_STATUS[c.status];
         const tr = el("tr");
         tr.innerHTML = `<td><span class="pill ${cls}">${esc(label)}</span></td>
           <td style="font-variant-numeric:tabular-nums;font-weight:600;">${c.code ? esc(c.code.replace(/(\d{5})(\d{5})/, "$1 $2")) : '<span class="muted">—</span>'}</td>
-          <td>${c.days}</td>
-          <td class="muted">${esc(c.vin || (c.on_device_id ? "no VIN (device-locked)" : "first vehicle"))}${c.vehicle ? "<br><small>" + esc(c.vehicle) + "</small>" : ""}</td>
-          <td class="muted">${esc(c.created_by)}</td>
-          <td class="muted" style="font-size:12px;">${c.used_ms ? fmt(c.used_ms) : (c.status === "pending" ? "type before " + day(c.redeem_by_ms) : "—")}</td>
-          <td style="font-size:12px;">${c.expires_ms ? day(c.expires_ms) + (left !== null ? ` <span class="muted">(${left} d left)</span>` : "") : "—"}</td>
-          <td class="muted" style="font-size:12px;">${fmt(c.last_seen_ms)}${onCar ? `<br><small>${c.renews} renewal(s)</small>` : ""}</td>
-          <td class="muted" style="font-size:12px;">${onCar ? (c.apps.length ? c.apps.length + " extra" : "—") : ""}</td><td style="white-space:nowrap;"></td>`;
-        const cell = tr.lastElementChild;
-        const btn = (text, cls2, fn) => { const b = el("button", { textContent: text, className: cls2 || "" }); b.style.marginRight = "6px"; b.onclick = fn; cell.appendChild(b); };
-        const act = async (path, question, done) => {
-          if (question && !confirm(question)) return;
-          try { await api(path, { method: "POST", body: { id: c.id } }); if (done) flash(done); loadLongPasses(); } catch (e) { flash(e.message, "err"); }
-        };
-        if (onCar) {
-          if (ME.role === "admin") btn("Apps", "", () => lpAppsEditor(tr, c));
-          btn("Notify", "", () => lpNotifyEditor(tr, c));
+          <td>${c.days}</td><td class="muted">${esc(c.vin || "first vehicle that types it")}</td><td class="muted">${esc(c.created_by)}</td>
+          <td class="muted" style="font-size:12px;">${fmtDay(c.created_ms)}</td><td class="muted" style="font-size:12px;">${fmtDay(c.redeem_by_ms)}</td><td></td>`;
+        if (c.status === "pending") {
+          const b = el("button", { textContent: "Cancel", className: "danger" });
+          b.onclick = async () => { if (!confirm("Cancel this unused code?")) return; try { await api("/api/pass/revoke", { method: "POST", body: { id: c.id } }); flash("Code cancelled"); loadLongPasses(); } catch (e) { flash(e.message, "err"); } };
+          tr.lastElementChild.appendChild(b);
         }
-        if (c.status === "active") btn("Disable", "danger", () => act("/api/pass/revoke", "Disable this vehicle? It locks again within a day. You can enable it later without a new code.", "Vehicle disabled"));
-        if (c.status === "disabled") btn("Enable", "primary", () => act("/api/pass/enable", null, "Vehicle enabled — it unlocks the next time the store opens"));
-        if (c.status === "pending") btn("Cancel", "danger", () => act("/api/pass/revoke", "Cancel this unused code?", "Code cancelled"));
         t.appendChild(tr);
       }
       box.innerHTML = ""; box.appendChild(t);
     }
-    loadNotices();
+    loadCars(); loadNotices();
     if (ME.role === "admin") loadLongGrants();
   } catch (e) { box.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
 }
@@ -611,14 +697,21 @@ async function loadNotices() {
     const r = await api("/api/notice/list");
     if (!r.notices.length) { box.innerHTML = `<span class="muted">No notifications sent yet.</span>`; return; }
     const t = el("table");
-    t.innerHTML = `<tr><th>To</th><th>Title</th><th>Message</th><th>By</th><th>Sent</th><th>Shown until</th><th></th></tr>`;
+    t.innerHTML = `<tr><th>To</th><th>Title</th><th>Message</th><th>Status</th><th>By</th><th>Sent</th><th>Shown until</th><th></th></tr>`;
     for (const n of r.notices) {
       const live = n.expires_ms > Date.now();
+      let status;
+      if (n.all) status = `seen on <b>${n.shown_n}</b> vehicle(s)<br><small class="muted">acknowledged on ${n.read_n}</small>`;
+      else status = n.read_n ? `<span class="pill on">Read</span><br><small class="muted">${esc(fmtTime(n.read_ms))}</small>`
+        : n.shown_n ? `<span class="pill admin">Shown</span><br><small class="muted">${esc(fmtTime(n.shown_ms))}</small>`
+        : `<span class="pill uploader">Not seen yet</span>`;
+      if (n.app_id) status += `<div style="margin-top:4px;font-size:12px;">${esc(appName(n.app_id))}: ${n.installed_ver ? '<span class="pill on">installed</span>' : '<span class="pill uploader">not installed</span>'}</div>`;
       const tr = el("tr");
-      tr.innerHTML = `<td>${n.pass_id === null ? '<span class="pill admin">All vehicles</span>' : esc(n.vin || "vehicle #" + n.code_id)}</td>
-        <td style="font-weight:600;">${esc(n.title)}</td><td class="muted" style="max-width:340px;white-space:pre-wrap;">${esc(n.body)}</td>
-        <td class="muted">${esc(n.created_by)}</td><td class="muted" style="font-size:12px;">${new Date(n.created_ms).toLocaleString()}</td>
-        <td style="font-size:12px;">${live ? new Date(n.expires_ms).toLocaleDateString() : '<span class="pill off">Ended</span>'}</td><td></td>`;
+      tr.innerHTML = `<td>${n.all ? '<span class="pill admin">All vehicles</span>' : esc(n.vin || "vehicle") + (n.model ? "<br><small class=\"muted\">" + esc(n.model) + "</small>" : "")}</td>
+        <td style="font-weight:600;">${esc(n.title)}</td><td class="muted" style="max-width:300px;white-space:pre-wrap;">${esc(n.body)}</td>
+        <td style="font-size:12px;">${status}</td>
+        <td class="muted">${esc(n.created_by)}</td><td class="muted" style="font-size:12px;">${esc(fmtTime(n.created_ms))}</td>
+        <td style="font-size:12px;">${live ? fmtDay(n.expires_ms) : '<span class="pill off">Ended</span>'}</td><td></td>`;
       const b = el("button", { textContent: "Delete", className: "danger" });
       b.onclick = async () => { if (!confirm("Delete this notification? Vehicles stop showing it.")) return; try { await api("/api/notice/delete", { method: "POST", body: { id: n.id } }); loadNotices(); } catch (e) { flash(e.message, "err"); } };
       tr.lastElementChild.appendChild(b); t.appendChild(tr);
@@ -717,6 +810,8 @@ $("#lp-get").onclick = createLongPass;
 $("#lp-refresh").onclick = loadLongPasses;
 $("#lg-save").onclick = saveLongGrant;
 $("#nt-send").onclick = sendBroadcast;
+$("#vh-filter").onchange = renderCars;
+$("#vh-find").oninput = renderCars;
 
 // restore session if present
 (async () => {
