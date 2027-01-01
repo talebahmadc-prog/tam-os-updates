@@ -1,12 +1,12 @@
 {
   "variant": "universal",
-  "versionCode": 28,
-  "versionName": "4.1",
+  "versionCode": 29,
+  "versionName": "4.2",
   "releaseTag": "tam-store",
-  "apkFileName": "TAM-Store-4.1.apk",
-  "apkUrl": "https://raw.githubusercontent.com/talebahmadc-prog/tam-os-updates/main/releases/TAM-Store-4.1.apk",
+  "apkFileName": "TAM-Store-4.2.apk",
+  "apkUrl": "https://raw.githubusercontent.com/talebahmadc-prog/tam-os-updates/main/releases/TAM-Store-4.2.apk",
   "published": true,
-  "sha256": "d9d409effbaf6a2c81919dc5fc78ef4bf893e3a88a4048d8c0859a55c8c92e3b",
-  "sizeBytes": 1700674,
-  "updatedAt": "2027-01-01"
+  "sha256": "9757fdcaea8da370398f12dc50af69e229595aaeabacc6e768a61b1e39440fc6",
+  "sizeBytes": 1711206,
+  "updatedAt": "2027-01-02"
 }
