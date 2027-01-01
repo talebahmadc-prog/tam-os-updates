@@ -115,6 +115,17 @@ async function passGuardFail(env, ip) {
 // to one vehicle (notices, apps, a long pass granted from the platform) goes to the
 // holder of that token, and only while it still reports the VIN / device it is bound to.
 // A vehicle's long pass, if it has one, is the passes row with the same token_hash.
+const NOTICE_LANGS = ["en", "ar", "ru"];
+// Stored notice translations -> a clean { lang: { title, body } } object ({} when none / unreadable).
+function noticeTexts(raw) {
+  const out = {};
+  if (!raw) return out;
+  try {
+    const o = JSON.parse(raw);
+    for (const l of NOTICE_LANGS) if (o && o[l] && typeof o[l].title === "string" && typeof o[l].body === "string") out[l] = { title: o[l].title, body: o[l].body };
+  } catch (_e) { /* ignore */ }
+  return out;
+}
 const VEHICLE_CLIENT = 28;               // first store versionCode that keeps a vehicle token
 const PASS_MAX_AHEAD_S = 800 * 86400;    // a pass can never end further away than this
 const vehicleBound = (v, vin, device) => (v.vin ? v.vin === vin : (!!v.device && v.device === device));
@@ -774,14 +785,15 @@ async function api(req, env, path) {
     const ALL = "(vehicle_id IS NULL AND pass_id IS NULL)";        // addressed to every vehicle
     const rows = v
       ? await env.DB.prepare(
-          `SELECT id, vehicle_id, app_id, title, body, created_at FROM notices WHERE expires_at > ? AND (vehicle_id = ? OR ${ALL}) ORDER BY id DESC LIMIT 20`
+          `SELECT id, vehicle_id, app_id, title, body, i18n, created_at FROM notices WHERE expires_at > ? AND (vehicle_id = ? OR ${ALL}) ORDER BY id DESC LIMIT 20`
         ).bind(nowS, v.id).all()
       : await env.DB.prepare(
-          `SELECT id, vehicle_id, app_id, title, body, created_at FROM notices WHERE expires_at > ? AND ${ALL} ORDER BY id DESC LIMIT 20`
+          `SELECT id, vehicle_id, app_id, title, body, i18n, created_at FROM notices WHERE expires_at > ? AND ${ALL} ORDER BY id DESC LIMIT 20`
         ).bind(nowS).all();
     const notices = (rows.results || []).map((n) => ({
       id: n.id, title: n.title, body: n.body, ts: n.created_at * 1000, personal: n.vehicle_id !== null,
       ...(n.app_id ? { app: n.app_id } : {}),
+      ...(n.i18n ? { i18n: noticeTexts(n.i18n) } : {}),          // stores from v4.2 pick their own language
     }));
     let apps = [];
     if (v && !disabled) {                                          // a disabled vehicle keeps its messages, not its apps
@@ -1268,8 +1280,22 @@ async function api(req, env, path) {
   // reports back when it is installed. Sending an app also makes it visible to that car.
   if (path === "/api/notice/send" && method === "POST") {
     const b = await req.json().catch(() => ({}));
-    const title = cleanText(b.title, 80);
-    const body = cleanText(b.body, 600);
+    // The text may come in several languages; each car shows the one its store is set to.
+    const texts = {};
+    if (b.texts && typeof b.texts === "object" && !Array.isArray(b.texts)) {
+      for (const l of NOTICE_LANGS) {
+        const t = b.texts[l];
+        if (!t || typeof t !== "object") continue;
+        const ti = cleanText(t.title, 80), bo = cleanText(t.body, 600);
+        if (ti && bo) texts[l] = { title: ti, body: bo };
+        else if (ti || bo) return json({ error: `${l.toUpperCase()}: write both a title and a message, or leave both empty` }, 400);
+      }
+    }
+    // Default text: what stores older than v4.2 show, and any language left empty.
+    const firstLang = NOTICE_LANGS.find((l) => texts[l]);
+    const title = cleanText(b.title, 80) || (firstLang ? texts[firstLang].title : "");
+    const body = cleanText(b.body, 600) || (firstLang ? texts[firstLang].body : "");
+    const i18n = Object.keys(texts).length ? JSON.stringify(texts) : null;
     const days = Math.min(NOTICE_MAX_DAYS, Math.max(1, parseInt(b.days, 10) || 7));
     if (!title || !body) return json({ error: "title and message are required" }, 400);
     let vehicleId = null, appId = null;
@@ -1290,18 +1316,18 @@ async function api(req, env, path) {
     }
     const nowS = now();
     const r = await env.DB.prepare(
-      "INSERT INTO notices (pass_id, vehicle_id, app_id, title, body, created_by, created_at, expires_at) VALUES (NULL,?,?,?,?,?,?,?)"
-    ).bind(vehicleId, appId, title, body, user.username, nowS, nowS + days * 86400).run();
+      "INSERT INTO notices (pass_id, vehicle_id, app_id, title, body, i18n, created_by, created_at, expires_at) VALUES (NULL,?,?,?,?,?,?,?,?)"
+    ).bind(vehicleId, appId, title, body, i18n, user.username, nowS, nowS + days * 86400).run();
     if (appId) {
       await env.DB.prepare("INSERT OR IGNORE INTO vehicle_apps (vehicle_id, app_id, assigned_by, assigned_at) VALUES (?,?,?,?)")
         .bind(vehicleId, appId, user.username, nowS).run();
     }
-    await audit(env, user.username, "notice_send", String(r.meta.last_row_id), { to: vehicleId === null ? "all" : "vehicle " + vehicleId, title, app: appId || undefined });
+    await audit(env, user.username, "notice_send", String(r.meta.last_row_id), { to: vehicleId === null ? "all" : "vehicle " + vehicleId, title, app: appId || undefined, langs: Object.keys(texts).join(",") || undefined });
     return json({ ok: true, id: r.meta.last_row_id });
   }
   if (path === "/api/notice/list" && method === "GET") {
     const q =
-      "SELECT n.id, n.vehicle_id, n.pass_id, n.app_id, n.title, n.body, n.created_by, n.created_at*1000 AS created_ms, n.expires_at*1000 AS expires_ms, " +
+      "SELECT n.id, n.vehicle_id, n.pass_id, n.app_id, n.title, n.body, n.i18n, n.created_by, n.created_at*1000 AS created_ms, n.expires_at*1000 AS expires_ms, " +
       "v.vin, v.vehicle AS model, " +
       "(SELECT COUNT(*) FROM notice_receipts r WHERE r.notice_id = n.id AND r.shown_at IS NOT NULL) AS shown_n, " +
       "(SELECT COUNT(*) FROM notice_receipts r WHERE r.notice_id = n.id AND r.read_at IS NOT NULL) AS read_n, " +
@@ -1312,7 +1338,7 @@ async function api(req, env, path) {
     const rows = isAdmin
       ? await env.DB.prepare(q + "ORDER BY n.id DESC LIMIT 100").all()
       : await env.DB.prepare(q + "WHERE n.created_by=? ORDER BY n.id DESC LIMIT 100").bind(user.username).all();
-    const notices = (rows.results || []).map(({ pass_id, ...n }) => ({ ...n, all: n.vehicle_id === null && pass_id === null }));
+    const notices = (rows.results || []).map(({ pass_id, i18n, ...n }) => ({ ...n, all: n.vehicle_id === null && pass_id === null, texts: noticeTexts(i18n) }));
     return json({ ok: true, notices });
   }
   if (path === "/api/notice/delete" && method === "POST") {

@@ -50,3 +50,4 @@ CREATE TABLE IF NOT EXISTS factory_codes (
 
 -- Long passes (100 / 300 days) live in their own tables: see migrate-long-pass.sql.
 -- ...then run migrate-vehicles.sql once (vehicles, notice receipts, apps sent to one vehicle).
+-- Notices in several languages: run migrate-notice-lang.sql once (after migrate-vehicles.sql).

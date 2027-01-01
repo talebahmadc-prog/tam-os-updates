@@ -34,6 +34,7 @@ raw.exec(`INSERT INTO pass_codes (id, code, days, vin, created_by, created_at, r
   INSERT INTO notices (id, pass_id, title, body, created_by, created_at, expires_at) VALUES (900, 900, 'old personal', 'x', 'boss', 1, 4102444800);
   INSERT INTO notices (id, pass_id, title, body, created_by, created_at, expires_at) VALUES (901, NULL, 'old broadcast', 'x', 'boss', 1, 2);`);
 raw.exec(fs.readFileSync(ROOT + "migrate-vehicles.sql", "utf8"));
+raw.exec(fs.readFileSync(ROOT + "migrate-notice-lang.sql", "utf8"));
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const nowS = () => Math.floor(Date.now() / 1000);
 function session(username, role) {
@@ -516,6 +517,47 @@ raw.exec("ALTER TABLE vehicles_gone RENAME TO vehicles");
   ok("renew on a daily-code car: not entitled, token not declared gone", k.j.ok === false && k.j.gone === false && k.j.entitled === false, JSON.stringify(k.j));
 }
 
+
+// --- notices in three languages
+{
+  daily("888001");
+  const LV = "LNBKLANG000000001", LD = "lang-dev-00001";
+  let k = await call("/api/factory-pass/verify", { method: "POST", body: { code: "888001", vin: LV, vehicle: "neta-v", device: LD, ver: 29 }, ip: "3.3.1.1" });
+  const lTok = k.j.token;
+  const TX = { en: { title: "New apps", body: "New apps are in the store." }, ar: { title: "تطبيقات جديدة", body: "توجد تطبيقات جديدة في المتجر." }, ru: { title: "Новые приложения", body: "В магазине новые приложения." } };
+  k = await call("/api/notice/send", { method: "POST", body: { texts: TX, days: 3 }, s: admin });
+  ok("broadcast in three languages accepted", k.j.ok === true, JSON.stringify(k.j));
+  const nid = k.j.id;
+  k = await call("/api/vehicle/sync", { method: "POST", body: { token: lTok, vin: LV, device: LD, ver: 29 }, ip: "3.3.1.1" });
+  let n = (k.j.notices || []).find((x) => x.id === nid);
+  ok("car gets the default text (English) plus all three languages", !!n && n.title === "New apps" && n.i18n && n.i18n.ar.title === "تطبيقات جديدة" && n.i18n.ru.body === "В магазине новые приложения." && n.i18n.en.body === "New apps are in the store.", JSON.stringify(n));
+  k = await call("/api/vehicle/sync", { method: "POST", body: { token: "", vin: LV, device: LD }, ip: "3.3.1.2" });
+  n = (k.j.notices || []).find((x) => x.id === nid);
+  ok("an old store still gets a plain title and body", !!n && n.title === "New apps" && n.body === "New apps are in the store.", JSON.stringify(n));
+  k = await call("/api/notice/send", { method: "POST", body: { texts: { ar: { title: "مرحبا", body: "رسالة بالعربية فقط" } }, days: 1 }, s: admin });
+  const nid2 = k.j.id;
+  k = await call("/api/vehicle/sync", { method: "POST", body: { token: lTok, vin: LV, device: LD, ver: 29 }, ip: "3.3.1.1" });
+  n = (k.j.notices || []).find((x) => x.id === nid2);
+  ok("one language only: it is the default text too", !!n && n.title === "مرحبا" && Object.keys(n.i18n).join() === "ar", JSON.stringify(n));
+  k = await call("/api/notice/send", { method: "POST", body: { texts: { en: { title: "Half", body: "" } }, days: 1 }, s: admin });
+  ok("a language with a title but no message is refused", k.status === 400, JSON.stringify(k.j));
+  k = await call("/api/notice/send", { method: "POST", body: { texts: { de: { title: "Hallo", body: "Welt" } }, days: 1 }, s: admin });
+  ok("an unknown language alone is not a message", k.status === 400, JSON.stringify(k.j));
+  k = await call("/api/notice/send", { method: "POST", body: { title: "Plain", body: "Old style still works", days: 1 }, s: admin });
+  ok("plain title + message still accepted", k.j.ok === true, JSON.stringify(k.j));
+  const nid3 = k.j.id;
+  k = await call("/api/vehicle/sync", { method: "POST", body: { token: lTok, vin: LV, device: LD, ver: 29 }, ip: "3.3.1.1" });
+  n = (k.j.notices || []).find((x) => x.id === nid3);
+  ok("a plain notice carries no language table", !!n && n.title === "Plain" && n.i18n === undefined, JSON.stringify(n));
+  k = await call("/api/notice/list", { s: admin });
+  const row = (k.j.notices || []).find((x) => x.id === nid);
+  ok("platform list shows which languages a notice has", !!row && Object.keys(row.texts).join() === "en,ar,ru" && row.i18n === undefined, JSON.stringify(row));
+  raw.prepare("UPDATE notices SET i18n='{broken' WHERE id=?").run(nid2);
+  k = await call("/api/vehicle/sync", { method: "POST", body: { token: lTok, vin: LV, device: LD, ver: 29 }, ip: "3.3.1.1" });
+  n = (k.j.notices || []).find((x) => x.id === nid2);
+  ok("a damaged language table never breaks sync", k.j.ok === true && !!n && n.title === "مرحبا", JSON.stringify(n));
+  for (const id of [nid, nid2, nid3]) await call("/api/notice/delete", { method: "POST", body: { id }, s: admin });
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -505,7 +505,7 @@ async function getFactoryPass() {
 
 // ---- CARS & LONG PASSES (the end date is shown here only, never in the car) ----
 const LP_STATUS = { pending: ["Waiting to be typed", "on"], cancelled: ["Cancelled", "off"], unused: ["Never used", "off"] };
-const STORE_VER = { 27: "4.0", 28: "4.1" };
+const STORE_VER = { 27: "4.0", 28: "4.1", 29: "4.2" };
 const storeVer = (vc) => (vc ? "v" + (STORE_VER[vc] || "? (" + vc + ")") : "v4.0 or older");
 const appName = (id) => { const a = (DATA.apps.apps || []).find((x) => x.id === id); return a ? a.name : id; };
 const fmtTime = (ms) => (ms ? new Date(ms).toLocaleString() : "—");
@@ -547,25 +547,76 @@ function vhAppsEditor(row, v) {
 }
 // A message to one vehicle. With withApp it carries one app: the car shows an Install
 // button and reports back when the app is installed.
+// ---- a message in up to three languages: each car shows the one its store is set to
+const N_LANGS = [["en", "English"], ["ar", "العربية"], ["ru", "Русский"]];
+const N_READY = {
+  new_apps: { label: "New apps in the store",
+    en: ["New apps in the store", "New apps have been added to TAM Store. Open the store to see them and install what you like."],
+    ar: ["تطبيقات جديدة في المتجر", "تمت إضافة تطبيقات جديدة إلى متجر TAM. افتح المتجر لمشاهدتها وتثبيت ما يناسبك."],
+    ru: ["Новые приложения в магазине", "В TAM Store добавлены новые приложения. Откройте магазин, чтобы посмотреть и установить их."] },
+  updates: { label: "Updated apps",
+    en: ["App updates are available", "Some of your apps have new versions. Open TAM Store and tap “Updates” to install them."],
+    ar: ["تحديثات جديدة للتطبيقات", "توجد إصدارات جديدة لبعض تطبيقاتك. افتح متجر TAM واضغط «تحديثات» لتثبيتها."],
+    ru: ["Доступны обновления приложений", "Для некоторых ваших приложений вышли новые версии. Откройте TAM Store и нажмите «Обновления», чтобы установить их."] },
+  both: { label: "New and updated apps",
+    en: ["New and updated apps", "TAM Store has new apps and new versions of your apps. Open the store to see them."],
+    ar: ["تطبيقات جديدة وتحديثات", "يوجد في متجر TAM تطبيقات جديدة وإصدارات أحدث لتطبيقاتك. افتح المتجر لمشاهدتها."],
+    ru: ["Новые приложения и обновления", "В TAM Store появились новые приложения и новые версии ваших приложений. Откройте магазин, чтобы посмотреть их."] },
+};
+const N_APP_READY = {   // sent together with one app; {app} = the app's name
+  en: ["New app for you", "{app} is ready for your vehicle. Tap “Install”."],
+  ar: ["تطبيق جديد لك", "التطبيق {app} جاهز لمركبتك. اضغط «تثبيت»."],
+  ru: ["Новое приложение для вас", "Приложение {app} готово для вашего автомобиля. Нажмите «Установить»."],
+};
+function nLangFields(p) {
+  return N_LANGS.map(([l, name]) => `<div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-start;margin-top:8px;">
+      <label class="field" style="width:260px;"><span>${name} — title</span><input id="${p}-title-${l}" maxlength="80" autocomplete="off"${l === "ar" ? ' dir="rtl"' : ""} /></label>
+      <label class="field" style="flex:1;min-width:260px;"><span>${name} — message</span><textarea id="${p}-body-${l}" rows="2" maxlength="600" style="width:100%;"${l === "ar" ? ' dir="rtl"' : ""}></textarea></label>
+    </div>`).join("");
+}
+function nReadySelect(id) {
+  return `<label class="field" style="width:260px;"><span>Ready message</span><select id="${id}"><option value="">— write my own —</option>${Object.entries(N_READY).map(([k, t]) => `<option value="${k}">${esc(t.label)}</option>`).join("")}</select></label>`;
+}
+function nFill(root, p, set, app) {       // set = { en: [title, body], ar: […], ru: […] } or null to clear
+  for (const [l] of N_LANGS) {
+    const t = set && set[l];
+    root.querySelector(`#${p}-title-${l}`).value = t ? t[0] : "";
+    root.querySelector(`#${p}-body-${l}`).value = t ? t[1].replace("{app}", app || "") : "";
+  }
+}
+function nRead(root, p) {                 // only the languages that were filled in
+  const texts = {};
+  for (const [l] of N_LANGS) {
+    const title = root.querySelector(`#${p}-title-${l}`).value.trim(), body = root.querySelector(`#${p}-body-${l}`).value.trim();
+    if (title || body) texts[l] = { title, body };
+  }
+  return texts;
+}
+const N_HINT = `<p class="muted" style="margin:8px 0 0;font-size:12px;">Fill one language or all three. A car shows the text that matches its store language (store v4.2+); a language you leave empty, and older stores, get the first one you filled (English, then Arabic, then Russian).</p>`;
+
 function vhNotifyEditor(row, v, withApp) {
   lpEditorRow(row, (td) => {
     td.innerHTML = `<div style="font-weight:600;margin-bottom:6px;">${withApp ? "Send an app to" : "Message to"} ${vhLabel(v)}</div>
       ${withApp ? `<label class="field" style="margin-bottom:8px;max-width:420px;"><span>App — the car shows it with an Install button</span><select id="lpn-app"></select></label>` : ""}
       <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end;">
-        <label class="field" style="flex:1;min-width:200px;"><span>Title</span><input id="lpn-title" maxlength="80" autocomplete="off" /></label>
+        ${withApp ? "" : nReadySelect("lpn-ready")}
         <label class="field" style="width:120px;"><span>Show for (days)</span><input id="lpn-days" type="number" min="1" max="90" value="${withApp ? 30 : 7}" /></label>
       </div>
-      <label class="field" style="margin-top:8px;"><span>Message</span><textarea id="lpn-body" rows="3" maxlength="600" style="width:100%;"></textarea></label>
+      ${nLangFields("lpn")}${N_HINT}
       <div class="row" style="margin-top:10px;gap:8px;"><button class="primary" id="lpn-send">Send</button><button id="lpn-cancel">Close</button></div>`;
+    const ready = td.querySelector("#lpn-ready");
+    if (ready) ready.onchange = () => nFill(td, "lpn", ready.value ? N_READY[ready.value] : null);
     const sel = td.querySelector("#lpn-app");
     if (sel) {
       for (const a of sortedApps()) sel.appendChild(el("option", { value: a.id, textContent: (a.private ? "🔒 " : "") + a.name }));
-      const fill = () => { td.querySelector("#lpn-title").value = "New app for you"; td.querySelector("#lpn-body").value = `${appName(sel.value)} is ready for your vehicle. Tap Install.`; };
+      const fill = () => nFill(td, "lpn", N_APP_READY, appName(sel.value));
       sel.onchange = fill; fill();
     }
     td.querySelector("#lpn-cancel").onclick = () => td.parentElement.remove();
     td.querySelector("#lpn-send").onclick = async () => {
-      const body = { vehicle_id: v.id, title: td.querySelector("#lpn-title").value, body: td.querySelector("#lpn-body").value, days: td.querySelector("#lpn-days").value };
+      const texts = nRead(td, "lpn");
+      if (!Object.keys(texts).length) { flash("Write the message in at least one language", "err"); return; }
+      const body = { vehicle_id: v.id, texts, days: td.querySelector("#lpn-days").value };
       if (sel) body.app_id = sel.value;
       try { await api("/api/notice/send", { method: "POST", body }); flash(sel ? "App sent to the vehicle" : "Message sent to the vehicle"); td.parentElement.remove(); loadCars(); loadNotices(); }
       catch (e) { flash(e.message, "err"); }
@@ -706,9 +757,11 @@ async function loadNotices() {
         : n.shown_n ? `<span class="pill admin">Shown</span><br><small class="muted">${esc(fmtTime(n.shown_ms))}</small>`
         : `<span class="pill uploader">Not seen yet</span>`;
       if (n.app_id) status += `<div style="margin-top:4px;font-size:12px;">${esc(appName(n.app_id))}: ${n.installed_ver ? '<span class="pill on">installed</span>' : '<span class="pill uploader">not installed</span>'}</div>`;
+      const have = Object.keys(n.texts || {});
+      const langs = have.length ? `<div style="margin-top:3px;font-weight:400;">${have.map((l) => `<span class="pill uploader" title="${esc(n.texts[l].title)}">${l.toUpperCase()}</span>`).join(" ")}</div>` : "";
       const tr = el("tr");
       tr.innerHTML = `<td>${n.all ? '<span class="pill admin">All vehicles</span>' : esc(n.vin || "vehicle") + (n.model ? "<br><small class=\"muted\">" + esc(n.model) + "</small>" : "")}</td>
-        <td style="font-weight:600;">${esc(n.title)}</td><td class="muted" style="max-width:300px;white-space:pre-wrap;">${esc(n.body)}</td>
+        <td style="font-weight:600;">${esc(n.title)}${langs}</td><td class="muted" style="max-width:300px;white-space:pre-wrap;">${esc(n.body)}</td>
         <td style="font-size:12px;">${status}</td>
         <td class="muted">${esc(n.created_by)}</td><td class="muted" style="font-size:12px;">${esc(fmtTime(n.created_ms))}</td>
         <td style="font-size:12px;">${live ? fmtDay(n.expires_ms) : '<span class="pill off">Ended</span>'}</td><td></td>`;
@@ -720,11 +773,13 @@ async function loadNotices() {
   } catch (e) { box.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
 }
 async function sendBroadcast() {
-  const title = $("#nt-title").value, body = $("#nt-body").value;
-  if (!confirm("Send this message to EVERY vehicle that uses the store?")) return;
+  const texts = nRead(document, "nt");
+  const have = Object.keys(texts);
+  if (!have.length) { flash("Write the message in at least one language", "err"); return; }
+  if (!confirm(`Send this message to EVERY vehicle that uses the store?\n\nLanguages: ${have.map((l) => l.toUpperCase()).join(", ")}`)) return;
   try {
-    await api("/api/notice/send", { method: "POST", body: { title, body, days: $("#nt-days").value } });
-    $("#nt-title").value = ""; $("#nt-body").value = ""; flash("Sent to all vehicles"); loadNotices();
+    await api("/api/notice/send", { method: "POST", body: { texts, days: $("#nt-days").value } });
+    nFill(document, "nt", null); $("#nt-ready").value = ""; flash("Sent to all vehicles"); loadNotices();
   } catch (e) { flash(e.message, "err"); }
 }
 async function createLongPass() {
@@ -809,6 +864,9 @@ $("#mc-refresh").onclick = loadMyCodes;
 $("#lp-get").onclick = createLongPass;
 $("#lp-refresh").onclick = loadLongPasses;
 $("#lg-save").onclick = saveLongGrant;
+$("#nt-langs").innerHTML = nLangFields("nt") + N_HINT;
+$("#nt-ready-box").innerHTML = nReadySelect("nt-ready");
+$("#nt-ready").onchange = () => nFill(document, "nt", $("#nt-ready").value ? N_READY[$("#nt-ready").value] : null);
 $("#nt-send").onclick = sendBroadcast;
 $("#vh-filter").onchange = renderCars;
 $("#vh-find").oninput = renderCars;

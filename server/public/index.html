@@ -194,13 +194,14 @@
         <div id="lp-list" style="overflow-x:auto;"></div>
       </div></div>
       <div class="card"><div class="hd">Notifications</div><div class="bd">
-        <p class="muted" style="margin-top:0;">A short text message shown inside the store app the next time it is opened (and within a few minutes while it is open). To message one vehicle, use <b>Notify</b> on its row above. <b>Status</b> is reported by vehicles on store v4.1 or newer.</p>
+        <p class="muted" style="margin-top:0;">A short text message shown inside the store app: a window in the middle of the screen plus the <b>Messages</b> page (store v4.2+), within about a minute while the store is open, otherwise the next time it is opened. To message one vehicle, use <b>Notify</b> on its row above. <b>Status</b> is reported by vehicles on store v4.1 or newer.</p>
         <div class="admin-only">
+          <div style="font-weight:600;margin-bottom:6px;">Message to <b>every</b> vehicle (store v4.0+)</div>
           <div class="row" style="gap:12px;align-items:flex-end;flex-wrap:wrap;">
-            <label class="field" style="flex:1;min-width:200px;"><span>Title — to <b>every</b> vehicle (store v4.0+)</span><input id="nt-title" maxlength="80" autocomplete="off" /></label>
+            <span id="nt-ready-box"></span>
             <label class="field" style="width:120px;"><span>Show for (days)</span><input id="nt-days" type="number" min="1" max="90" value="7" /></label>
           </div>
-          <label class="field" style="margin-top:10px;"><span>Message</span><textarea id="nt-body" rows="3" maxlength="600" style="width:100%;"></textarea></label>
+          <div id="nt-langs"></div>
           <div class="row" style="margin-top:10px;"><button class="primary" id="nt-send">Send to all vehicles</button></div>
         </div>
         <div id="nt-list" style="margin-top:14px;overflow-x:auto;"></div>
