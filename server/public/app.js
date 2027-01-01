@@ -65,6 +65,8 @@ async function enterApp() {
   $("#app").classList.remove("hidden");
   $("#whoami").textContent = `${ME.username} · ${ME.role}`;
   document.querySelectorAll(".admin-only").forEach((e) => e.classList.toggle("hidden", ME.role !== "admin"));
+  document.querySelectorAll(".uploader-only").forEach((e) => e.classList.toggle("hidden", ME.role !== "uploader"));
+  if (ME.role === "uploader") loadStoreProducts();
   await reloadData();
 }
 
@@ -73,7 +75,7 @@ async function reloadData() {
     DATA = await api("/api/data");
     $("#repoLine").textContent = "";
     renderUploadForm(); renderApps(); renderVehicles();
-    if (ME.role === "admin") { renderUsers(); renderAudit(); }
+    if (ME.role === "admin") { renderAudit(); }
   } catch (e) { flash("Failed to load data: " + e.message, "err"); }
 }
 
@@ -81,7 +83,41 @@ async function reloadData() {
 document.querySelectorAll("[role=tab]").forEach((b) => b.onclick = () => {
   document.querySelectorAll("[role=tab]").forEach((x) => x.setAttribute("aria-selected", x === b));
   document.querySelectorAll("[data-pane]").forEach((p) => p.classList.toggle("hidden", p.dataset.pane !== b.dataset.tab));
+  if (b.dataset.tab === "mycodes") loadMyCodes();
+  if (b.dataset.tab === "longpass") loadLongPasses();
 });
+
+// ---- MY CODES (a distributor's own activation + factory codes, with status) ----
+async function loadMyCodes() {
+  const box = $("#mc-list"); if (!box) return;
+  box.innerHTML = `<span class="muted">Loading…</span>`;
+  try {
+    const r = await api("/api/my-codes");
+    const all = [...(r.activation || []), ...(r.factory || [])].sort((a, b) => (b.created_ms || 0) - (a.created_ms || 0));
+    const cnt = $("#mc-count"); if (cnt) cnt.textContent = all.length ? `${all.length} code(s)` : "";
+    if (!all.length) { box.innerHTML = `<span class="muted">You haven't generated any codes yet.</span>`; return; }
+    const nowMs = Date.now();
+    const fmt = (ms) => ms ? new Date(ms).toLocaleString() : "—";
+    const t = el("table");
+    t.innerHTML = `<tr><th>Type</th><th>Code</th><th>Vehicle</th><th>Created</th><th>Expires</th><th>Used</th><th>Status</th></tr>`;
+    for (const c of all) {
+      const used = !!c.used_ms;
+      const expired = !used && c.expires_ms && c.expires_ms < nowMs;
+      const status = used ? `<span class="pill off">Used</span>`
+        : (expired ? `<span class="pill off">Expired</span>` : `<span class="pill on">Active</span>`);
+      const tr = el("tr");
+      tr.innerHTML = `<td>${c.type === "factory" ? "🔑 Factory" : "🎫 Activation"}</td>
+        <td style="font-variant-numeric:tabular-nums;font-weight:600;">${esc(String(c.code))}</td>
+        <td class="muted">${esc(c.vin || "any")}</td>
+        <td class="muted" style="font-size:12px;">${fmt(c.created_ms)}</td>
+        <td class="muted" style="font-size:12px;">${fmt(c.expires_ms)}</td>
+        <td class="muted" style="font-size:12px;">${used ? fmt(c.used_ms) : "—"}</td>
+        <td>${status}</td>`;
+      t.appendChild(tr);
+    }
+    box.innerHTML = ""; box.appendChild(t);
+  } catch (e) { box.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
+}
 
 // ---- UPLOAD ----
 function vehicleCheckboxes(containerSel, selected = []) {
@@ -170,12 +206,18 @@ async function doUpload() {
   fd.set("changelog", $("#up-changelog").value.trim());
   fd.set("compatibility", JSON.stringify(relCompat));
   fd.set("appCompatibility", JSON.stringify(appCompat));
+  const isPrivate = $("#up-private").checked;
+  let privCode = $("#up-code").value.replace(/\D/g, "");
+  if (isPrivate && !privCode) privCode = String(Math.floor(100000 + Math.random() * 900000));
+  fd.set("private", isPrivate ? "true" : "false");
+  fd.set("code", privCode);
 
   const btn = $("#up-submit"); btn.disabled = true; btn.textContent = "Uploading…";
   $("#up-result").innerHTML = `<div class="notice ok">Uploading ${esc(file.name)} (${(file.size / 1048576).toFixed(1)} MB)…</div>`;
   try {
     const r = await api("/api/upload", { method: "POST", form: fd });
-    $("#up-result").innerHTML = `<div class="notice ok">✓ Uploaded. SHA-256 ${r.sha256.slice(0, 16)}… · ${(r.sizeBytes / 1048576).toFixed(1)} MB<br><a href="${esc(r.apkUrl)}" target="_blank">${esc(r.apkUrl)}</a></div>`;
+    const codeLine = isPrivate ? `<div style="margin-top:6px;font-size:14px;">Private — install code: <b style="font-size:20px;letter-spacing:2px;">${esc(privCode)}</b></div>` : "";
+    $("#up-result").innerHTML = `<div class="notice ok">✓ Uploaded. SHA-256 ${r.sha256.slice(0, 16)}… · ${(r.sizeBytes / 1048576).toFixed(1)} MB${codeLine}<br><a href="${esc(r.apkUrl)}" target="_blank">${esc(r.apkUrl)}</a></div>`;
     await reloadData();
   } catch (e) {
     $("#up-result").innerHTML = `<div class="notice err">✗ ${esc(e.message)}</div>`;
@@ -213,6 +255,16 @@ function editApp(id) {
   const chipsets = [...new Set((DATA.vehicles.vehicles || []).map((v) => v.hardware?.chipset).filter(Boolean))];
   const ed = $("#app-editor");
   ed.innerHTML = `
+    <label class="field"><span>App name (shown in the store)</span><input id="e-name" value="${esc(app.name||'')}"/></label>
+    <div class="grid2">
+      <label class="field"><span>Category</span><select id="e-cat">${(DATA.categories.categories||[]).map((cc)=>`<option value="${esc(cc.id)}" ${app.category===cc.id?'selected':''}>${esc(cc.name)}</option>`).join("")}</select></label>
+      <label class="field"><span>Package name</span><input id="e-pkg" value="${esc(app.packageName||'')}"/></label>
+    </div>
+    <fieldset class="scope" style="margin:6px 0 12px;">
+      <legend>Private app</legend>
+      <label class="row"><input type="checkbox" id="e-private" ${app.private?'checked':''}/> Hidden from the store — install only by code</label>
+      <label class="field" style="margin-top:8px;"><span>Install code (digits)</span><input id="e-code" value="${esc(app.code||'')}" placeholder="e.g. 6 digits" inputmode="numeric"/></label>
+    </fieldset>
     <label class="row"><input type="checkbox" id="e-enabled" ${app.enabled?'checked':''}/> <b>Enabled</b></label>
     <div class="row" style="margin:8px 0;">
       <label><input type="radio" name="e-scope" id="e-all" ${c.allVehicles?'checked':''}/> All vehicles</label>
@@ -226,7 +278,7 @@ function editApp(id) {
     <label class="field" style="margin-top:8px;"><span>Min Android version (mandatory)</span><input id="e-minos" type="number" min="1" value="${c.require.minAndroidVersion ?? ''}"/></label>
     <label class="field"><span>Required tags (comma)</span><input id="e-reqtags" value="${(c.require.tags||[]).join(', ')}"/></label>
     <div class="row">
-      <button class="primary" id="e-save">Save compatibility</button>
+      <button class="primary" id="e-save">Save</button>
       <button id="e-toggle">${app.enabled?'Disable':'Enable'} app</button>
       ${ME.role==='admin'?`<button class="danger" id="e-del">Delete app</button>`:''}
     </div>
@@ -252,8 +304,16 @@ function editApp(id) {
   $("#e-save").onclick = async () => {
     const tmp = preview();
     try {
-      await api("/api/apps", { method:"POST", body: { id: app.id, enabled: tmp.enabled, compatibility: tmp.compatibility } });
-      flash("Saved compatibility for " + app.id); await reloadData(); editApp(app.id);
+      await api("/api/apps", { method:"POST", body: {
+        id: app.id,
+        name: $("#e-name").value.trim() || app.name,
+        category: $("#e-cat").value,
+        packageName: $("#e-pkg").value.trim(),
+        private: $("#e-private").checked,
+        code: $("#e-code").value.replace(/\D/g, ""),
+        enabled: tmp.enabled, compatibility: tmp.compatibility,
+      } });
+      flash("Saved " + app.id); await reloadData(); editApp(app.id);
     } catch (e) { flash(e.message, "err"); }
   };
   $("#e-toggle").onclick = async () => {
@@ -310,40 +370,321 @@ async function delVehicle(id) {
 }
 
 // ---- USERS (admin) ----
-async function renderUsers() {
-  const box = $("#users-list");
+// ---- ACTIVATION CODES (distributors) ----
+let STORE_PRODUCTS = [];
+
+// Group services by VEHICLE (first match wins — specific models first), with a
+// General apps bucket for anything not tied to a vehicle.
+const SVC_CATS = [
+  { id: "netax",   title: "NETA X",       ic: "🚙", re: /neta[\s-]*x\b|netax/i },
+  { id: "netau",   title: "NETA U",       ic: "🚗", re: /neta[\s-]*u\b|\bu\s?22\b/i },
+  { id: "netav",   title: "NETA V",       ic: "🚐", re: /neta[\s-]*v\b/i },
+  { id: "y2023",   title: "Neta 2023",    ic: "🗓️", re: /\b2023\b/ },
+  { id: "y2021",   title: "2021 models",  ic: "🗓️", re: /\b2021\b/ },
+  { id: "general", title: "General apps", ic: "📱", re: /.*/ },
+];
+const SVC_CAT_ORDER = ["netax", "netau", "netav", "y2023", "y2021", "general"];
+const SVC_ICON = Object.fromEntries(SVC_CATS.map((c) => [c.id, c.ic]));
+function catOf(p) { const s = `${p.name || ""} ${p.key || ""}`; for (const c of SVC_CATS) if (c.re.test(s)) return c.id; return "general"; }
+
+async function loadStoreProducts() {
+  const box = $("#code-svcs"); if (!box) return;
   try {
-    const { users } = await api("/api/users");
+    const r = await api("/api/store-products");
+    STORE_PRODUCTS = r.products || [];
+  } catch (e) { box.innerHTML = `<span class="muted">Couldn't load services.</span>`; return; }
+  renderCodeServices();
+  const srch = $("#code-search"); if (srch) srch.oninput = () => filterCodeServices(srch.value);
+  const clr = $("#code-clear-sel"); if (clr) clr.onclick = () => { document.querySelectorAll(".code-svc:checked").forEach((c) => { c.checked = false; c.closest(".svc-item")?.classList.remove("sel"); }); updateCodeTotal(); };
+  updateCodeTotal();
+}
+
+function renderCodeServices() {
+  const box = $("#code-svcs"); if (!box) return;
+  if (STORE_PRODUCTS.length === 0) { box.innerHTML = `<span class="muted">No services available.</span>`; return; }
+  const groups = {}; for (const p of STORE_PRODUCTS) (groups[catOf(p)] ||= []).push(p);
+  box.innerHTML = "";
+  for (const id of SVC_CAT_ORDER) {
+    const items = groups[id]; if (!items || !items.length) continue;
+    items.sort((a, b) => (a.name || a.key).localeCompare(b.name || b.key));
+    const cat = SVC_CATS.find((c) => c.id === id);
+    const sec = el("div", { className: "svc-cat collapsed" });   // start collapsed; click a header to expand
+    sec.dataset.cat = id;
+    const hd = el("div", { className: "svc-cat-hd" });
+    hd.innerHTML = `<span class="ic">${cat.ic}</span><span>${esc(cat.title)}</span><span class="cnt">${items.length}</span><span class="chev">▾</span>`;
+    hd.onclick = () => sec.classList.toggle("collapsed");
+    const body = el("div", { className: "svc-cat-body" });
+    for (const p of items) {
+      const cost = Number(p.cost) || 0;
+      const lbl = el("label", { className: "svc-item" });
+      lbl.dataset.name = `${(p.name || "")} ${(p.key || "")}`.toLowerCase();
+      lbl.innerHTML = `<input type="checkbox" class="code-svc" value="${esc(p.key)}" data-cost="${cost}"/>` +
+        `<span class="ic">${cat.ic}</span><span class="nm">${esc(p.name)}</span><span class="ct">${cost} tok</span>`;
+      const cb = lbl.querySelector("input");
+      cb.addEventListener("change", () => { lbl.classList.toggle("sel", cb.checked); updateCodeTotal(); });
+      body.appendChild(lbl);
+    }
+    sec.append(hd, body); box.appendChild(sec);
+  }
+}
+
+function filterCodeServices(q) {
+  const term = String(q || "").trim().toLowerCase();
+  document.querySelectorAll("#code-svcs .svc-cat").forEach((sec) => {
+    let shown = 0;
+    sec.querySelectorAll(".svc-item").forEach((it) => {
+      const hit = !term || (it.dataset.name || "").includes(term);
+      it.style.display = hit ? "" : "none"; if (hit) shown++;
+    });
+    sec.style.display = shown ? "" : "none";
+    if (term) sec.classList.remove("collapsed");
+  });
+}
+
+function updateCodeTotal() {
+  const picked = [...document.querySelectorAll(".code-svc:checked")];
+  const hint = $("#code-total");
+  const sel = $("#code-selcount");
+  if (sel) sel.textContent = picked.length ? `${picked.length} selected` : "";
+  if (!hint) return;
+  if (picked.length === 0) {
+    const ts = STORE_PRODUCTS.find((p) => p.key === "tam-store");
+    hint.textContent = `Plain store unlock${ts ? " · " + (Number(ts.cost) || 0) + " tok" : ""}`;
+  } else {
+    const total = picked.reduce((s, c) => s + (Number(c.dataset.cost) || 0), 0);
+    hint.textContent = `${picked.length} service(s) · ${total} tok on activation`;
+  }
+}
+
+async function generateCode() {
+  const btn = $("#code-gen"), out = $("#code-out");
+  const vin = $("#code-vin").value.trim();
+  const products = [...document.querySelectorAll(".code-svc:checked")].map((c) => c.value);
+  btn.disabled = true; btn.textContent = "Generating…";
+  try {
+    const r = await api("/api/store-code/create", { method: "POST", body: { vin, products } });
+    const pretty = String(r.code).replace(/(\d{5})(\d{5})/, "$1-$2");
+    let when = "";
+    if (r.expires_at) { const d = new Date(r.expires_at.replace(" ", "T") + "Z"); when = d.toLocaleString(); }
+    const svcList = (r.services || []).map((s) => `${esc(s.name)} (${s.cost})`).join(", ");
+    out.innerHTML = `<div class="notice ok">
+      <div style="font-size:13px;">Activation code — valid once, expires ${esc(when || "in 24h")}</div>
+      <div style="font-size:30px;font-weight:800;letter-spacing:3px;margin:8px 0;font-variant-numeric:tabular-nums;">${esc(pretty)}</div>
+      <div style="font-size:13px;">${r.vin ? "VIN <code>" + esc(r.vin) + "</code> · " : ""}Services: ${svcList || "—"} · <b>${r.total} tokens</b> on activation</div>
+      <button id="code-copy" style="margin-top:8px;">Copy code</button>
+    </div>`;
+    const cp = $("#code-copy");
+    if (cp) cp.onclick = () => { navigator.clipboard?.writeText(String(r.code)); cp.textContent = "Copied ✓"; };
+  } catch (e) {
+    out.innerHTML = `<div class="notice err">${esc(e.message)}</div>`;
+  } finally { btn.disabled = false; btn.textContent = "Generate activation code"; }
+}
+
+// ---- FACTORY PASS (daily, per-VIN) ----
+async function getFactoryPass() {
+  const btn = $("#fp-get"), out = $("#fp-out");
+  const vin = ($("#fp-vin").value || "").trim().toUpperCase();   // empty = any vehicle
+  btn.disabled = true; btn.textContent = "…";
+  try {
+    const r = await api("/api/factory-pass/create", { method: "POST", body: { vin } });
+    const any = r.scope === "any";
+    const pretty = String(r.code).replace(/(\d{3})(\d{3})/, "$1 $2");
+    const scope = any ? "Works on ANY vehicle" : `For VIN ${esc(r.vin)}`;
+    out.innerHTML = `<div class="fp-card ${any ? "fp-any" : "fp-vin"}">
+      <div class="fp-scope">${any ? "🌐" : "🚗"} ${scope} · single-use · 24h</div>
+      <div class="fp-code">${esc(pretty)}</div>
+      <div class="fp-sub">New code each time · the customer types it once into the car's Factory Pass screen</div>
+      <button id="fp-copy" class="primary fp-copy">Copy code</button>
+    </div>`;
+    const cp = $("#fp-copy");
+    if (cp) cp.onclick = () => { navigator.clipboard?.writeText(String(r.code)); cp.textContent = "Copied ✓"; };
+  } catch (e) {
+    out.innerHTML = `<div class="notice err">${esc(e.message)}</div>`;
+  } finally { btn.disabled = false; btn.textContent = "Generate code"; }
+}
+
+// ---- LONG PASSES (100 / 300 days; the end date is shown here only, never in the car) ----
+const LP_STATUS = {
+  pending: ["Waiting to be typed", "on"], active: ["Active", "on"], expired: ["Expired", "off"],
+  disabled: ["Disabled", "off"], cancelled: ["Cancelled", "off"], unused: ["Never used", "off"],
+};
+const LP_COLS = 10;
+function lpEditorRow(after, build) {
+  document.querySelectorAll("tr.lp-edit").forEach((x) => x.remove());
+  const tr = el("tr", { className: "lp-edit" }); const td = el("td"); td.colSpan = LP_COLS; td.style.background = "var(--bg)";
+  build(td); tr.appendChild(td); after.after(tr);
+}
+function lpAppsEditor(row, c) {
+  lpEditorRow(row, (td) => {
+    const chosen = new Set(c.apps || []);
+    const apps = [...(DATA.apps.apps || [])].sort((a, b) => (b.private ? 1 : 0) - (a.private ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+    td.innerHTML = `<div style="font-weight:600;margin-bottom:6px;">Apps shown to ${esc(c.vin || "this vehicle")} only</div>
+      <div class="muted" style="font-size:12px;margin-bottom:8px;">Ticked apps appear in this vehicle's store on top of the public list. Hidden apps are marked 🔒.</div>
+      <div id="lpa-box" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 14px;max-height:260px;overflow:auto;"></div>
+      <div class="row" style="margin-top:10px;gap:8px;"><button class="primary" id="lpa-save">Save</button><button id="lpa-cancel">Close</button></div>`;
+    const box = td.querySelector("#lpa-box");
+    for (const a of apps) {
+      const l = el("label"); l.style.cssText = "display:flex;gap:6px;align-items:center;";
+      const cb = el("input", { type: "checkbox", value: a.id, checked: chosen.has(a.id) });
+      l.appendChild(cb); l.appendChild(el("span", { textContent: (a.private ? "🔒 " : "") + a.name })); box.appendChild(l);
+    }
+    td.querySelector("#lpa-cancel").onclick = () => td.parentElement.remove();
+    td.querySelector("#lpa-save").onclick = async () => {
+      const ids = [...box.querySelectorAll("input:checked")].map((x) => x.value);
+      try { await api("/api/pass/apps", { method: "POST", body: { id: c.id, apps: ids } }); flash(`Saved: ${ids.length} app(s) for this vehicle`); loadLongPasses(); }
+      catch (e) { flash(e.message, "err"); }
+    };
+  });
+}
+function lpNotifyEditor(row, c) {
+  lpEditorRow(row, (td) => {
+    td.innerHTML = `<div style="font-weight:600;margin-bottom:6px;">Message to ${esc(c.vin || "this vehicle")}</div>
+      <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end;">
+        <label class="field" style="flex:1;min-width:200px;"><span>Title</span><input id="lpn-title" maxlength="80" autocomplete="off" /></label>
+        <label class="field" style="width:120px;"><span>Show for (days)</span><input id="lpn-days" type="number" min="1" max="90" value="7" /></label>
+      </div>
+      <label class="field" style="margin-top:8px;"><span>Message</span><textarea id="lpn-body" rows="3" maxlength="600" style="width:100%;"></textarea></label>
+      <div class="row" style="margin-top:10px;gap:8px;"><button class="primary" id="lpn-send">Send</button><button id="lpn-cancel">Close</button></div>`;
+    td.querySelector("#lpn-cancel").onclick = () => td.parentElement.remove();
+    td.querySelector("#lpn-send").onclick = async () => {
+      try {
+        await api("/api/notice/send", { method: "POST", body: { id: c.id, title: td.querySelector("#lpn-title").value, body: td.querySelector("#lpn-body").value, days: td.querySelector("#lpn-days").value } });
+        flash("Message sent to the vehicle"); td.parentElement.remove(); loadNotices();
+      } catch (e) { flash(e.message, "err"); }
+    };
+  });
+}
+async function loadLongPasses() {
+  const box = $("#lp-list"); if (!box) return;
+  box.innerHTML = `<span class="muted">Loading…</span>`;
+  try {
+    const r = await api("/api/pass/list");
+    const can = (r.allow.days || []).length > 0 && (r.allow.left === null || r.allow.left > 0);
+    $("#lp-mint").classList.toggle("hidden", !can);
+    $("#lp-none").classList.toggle("hidden", can || ME.role === "admin");
+    $("#lp-days").innerHTML = (r.allow.days || []).map((d) => `<option value="${d}">${d} days</option>`).join("");
+    $("#lp-quota").textContent = r.allow.left === null ? "" : `${r.allow.left} long code(s) left on your quota`;
+    if (!r.items.length) { box.innerHTML = `<span class="muted">No long passes yet.</span>`; }
+    else {
+      const fmt = (ms) => ms ? new Date(ms).toLocaleString() : "—";
+      const day = (ms) => ms ? new Date(ms).toLocaleDateString() : "—";
+      const t = el("table");
+      t.innerHTML = `<tr><th>Status</th><th>Code</th><th>Days</th><th>Vehicle</th><th>By</th><th>Activated</th><th>Ends</th><th>Last seen</th><th>Apps</th><th></th></tr>`;
+      for (const c of r.items) {
+        const [label, cls] = LP_STATUS[c.status] || [c.status, "off"];
+        const onCar = c.status === "active" || c.status === "disabled";
+        const left = onCar ? Math.max(0, Math.ceil((c.expires_ms - Date.now()) / 86400000)) : null;
+        const tr = el("tr");
+        tr.innerHTML = `<td><span class="pill ${cls}">${esc(label)}</span></td>
+          <td style="font-variant-numeric:tabular-nums;font-weight:600;">${c.code ? esc(c.code.replace(/(\d{5})(\d{5})/, "$1 $2")) : '<span class="muted">—</span>'}</td>
+          <td>${c.days}</td>
+          <td class="muted">${esc(c.vin || (c.on_device_id ? "no VIN (device-locked)" : "first vehicle"))}${c.vehicle ? "<br><small>" + esc(c.vehicle) + "</small>" : ""}</td>
+          <td class="muted">${esc(c.created_by)}</td>
+          <td class="muted" style="font-size:12px;">${c.used_ms ? fmt(c.used_ms) : (c.status === "pending" ? "type before " + day(c.redeem_by_ms) : "—")}</td>
+          <td style="font-size:12px;">${c.expires_ms ? day(c.expires_ms) + (left !== null ? ` <span class="muted">(${left} d left)</span>` : "") : "—"}</td>
+          <td class="muted" style="font-size:12px;">${fmt(c.last_seen_ms)}${onCar ? `<br><small>${c.renews} renewal(s)</small>` : ""}</td>
+          <td class="muted" style="font-size:12px;">${onCar ? (c.apps.length ? c.apps.length + " extra" : "—") : ""}</td><td style="white-space:nowrap;"></td>`;
+        const cell = tr.lastElementChild;
+        const btn = (text, cls2, fn) => { const b = el("button", { textContent: text, className: cls2 || "" }); b.style.marginRight = "6px"; b.onclick = fn; cell.appendChild(b); };
+        const act = async (path, question, done) => {
+          if (question && !confirm(question)) return;
+          try { await api(path, { method: "POST", body: { id: c.id } }); if (done) flash(done); loadLongPasses(); } catch (e) { flash(e.message, "err"); }
+        };
+        if (onCar) {
+          if (ME.role === "admin") btn("Apps", "", () => lpAppsEditor(tr, c));
+          btn("Notify", "", () => lpNotifyEditor(tr, c));
+        }
+        if (c.status === "active") btn("Disable", "danger", () => act("/api/pass/revoke", "Disable this vehicle? It locks again within a day. You can enable it later without a new code.", "Vehicle disabled"));
+        if (c.status === "disabled") btn("Enable", "primary", () => act("/api/pass/enable", null, "Vehicle enabled — it unlocks the next time the store opens"));
+        if (c.status === "pending") btn("Cancel", "danger", () => act("/api/pass/revoke", "Cancel this unused code?", "Code cancelled"));
+        t.appendChild(tr);
+      }
+      box.innerHTML = ""; box.appendChild(t);
+    }
+    loadNotices();
+    if (ME.role === "admin") loadLongGrants();
+  } catch (e) { box.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
+}
+async function loadNotices() {
+  const box = $("#nt-list"); if (!box) return;
+  try {
+    const r = await api("/api/notice/list");
+    if (!r.notices.length) { box.innerHTML = `<span class="muted">No notifications sent yet.</span>`; return; }
     const t = el("table");
-    t.innerHTML = `<tr><th>User</th><th>Role</th><th>Status</th><th>Last login</th><th>Actions</th></tr>`;
-    for (const u of users) {
+    t.innerHTML = `<tr><th>To</th><th>Title</th><th>Message</th><th>By</th><th>Sent</th><th>Shown until</th><th></th></tr>`;
+    for (const n of r.notices) {
+      const live = n.expires_ms > Date.now();
       const tr = el("tr");
-      tr.innerHTML = `<td>${esc(u.username)}</td>
-        <td><span class="pill ${u.role}">${u.role}</span></td>
-        <td><span class="pill ${u.active?'on':'off'}">${u.active?'active':'disabled'}</span></td>
-        <td class="muted">${u.last_login ? new Date(u.last_login*1000).toLocaleString() : '—'}</td>`;
-      const td = el("td");
-      const role = el("button", { textContent: u.role==='admin'?'Make uploader':'Make admin' });
-      role.onclick = () => updUser(u.id, { role: u.role==='admin'?'uploader':'admin' });
-      const act = el("button", { textContent: u.active?'Disable':'Enable' });
-      act.onclick = () => updUser(u.id, { active: !u.active });
-      const pw = el("button", { textContent:'Reset pw' });
-      pw.onclick = () => { const p = prompt("New password (min 8)"); if (p) updUser(u.id, { password: p }); };
-      const del = el("button", { textContent:'Delete', className:'danger' });
-      del.onclick = () => { if (confirm(`Delete user ${u.username}?`)) delUser(u.id); };
-      td.append(role, act, pw, del); tr.appendChild(td); t.appendChild(tr);
+      tr.innerHTML = `<td>${n.pass_id === null ? '<span class="pill admin">All vehicles</span>' : esc(n.vin || "vehicle #" + n.code_id)}</td>
+        <td style="font-weight:600;">${esc(n.title)}</td><td class="muted" style="max-width:340px;white-space:pre-wrap;">${esc(n.body)}</td>
+        <td class="muted">${esc(n.created_by)}</td><td class="muted" style="font-size:12px;">${new Date(n.created_ms).toLocaleString()}</td>
+        <td style="font-size:12px;">${live ? new Date(n.expires_ms).toLocaleDateString() : '<span class="pill off">Ended</span>'}</td><td></td>`;
+      const b = el("button", { textContent: "Delete", className: "danger" });
+      b.onclick = async () => { if (!confirm("Delete this notification? Vehicles stop showing it.")) return; try { await api("/api/notice/delete", { method: "POST", body: { id: n.id } }); loadNotices(); } catch (e) { flash(e.message, "err"); } };
+      tr.lastElementChild.appendChild(b); t.appendChild(tr);
     }
     box.innerHTML = ""; box.appendChild(t);
   } catch (e) { box.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
 }
-async function createUser() {
-  const username=$("#nu-name").value.trim(), password=$("#nu-pass").value, role=$("#nu-role").value;
-  if (!username||!password) return flash("Username and password required","err");
-  try { await api("/api/users",{method:"POST",body:{username,password,role}}); flash("User created"); $("#nu-name").value="";$("#nu-pass").value=""; renderUsers(); }
-  catch (e) { flash(e.message,"err"); }
+async function sendBroadcast() {
+  const title = $("#nt-title").value, body = $("#nt-body").value;
+  if (!confirm("Send this message to EVERY vehicle that uses the store?")) return;
+  try {
+    await api("/api/notice/send", { method: "POST", body: { title, body, days: $("#nt-days").value } });
+    $("#nt-title").value = ""; $("#nt-body").value = ""; flash("Sent to all vehicles"); loadNotices();
+  } catch (e) { flash(e.message, "err"); }
 }
-async function updUser(id, patch) { try { await api("/api/users/"+id,{method:"POST",body:patch}); flash("Updated"); renderUsers(); } catch (e) { flash(e.message,"err"); } }
-async function delUser(id) { try { await api("/api/users/"+id,{method:"DELETE"}); flash("Deleted"); renderUsers(); } catch (e) { flash(e.message,"err"); } }
+async function createLongPass() {
+  const btn = $("#lp-get"), out = $("#lp-out");
+  const days = parseInt($("#lp-days").value, 10);
+  const vin = ($("#lp-vin").value || "").trim().toUpperCase();
+  if (!confirm(`Create a ${days}-day pass code${vin ? " for VIN " + vin : " (locks to the first vehicle that types it)"}?`)) return;
+  btn.disabled = true;
+  try {
+    const r = await api("/api/pass/create", { method: "POST", body: { days, vin } });
+    const pretty = String(r.code).replace(/(\d{5})(\d{5})/, "$1 $2");
+    out.innerHTML = `<div class="fp-card ${r.vin ? "fp-vin" : "fp-any"}">
+      <div class="fp-scope">${r.vin ? "🚗 For VIN " + esc(r.vin) : "🔒 Locks to the first vehicle that types it"} · ${r.days} days · single-use</div>
+      <div class="fp-code">${esc(pretty)}</div>
+      <div class="fp-sub">Type it once in the car's Factory Pass screen before ${esc(new Date(r.redeem_by_ms).toLocaleDateString())} (30 days). Treat it like a key — send it only to the customer.</div>
+      <button id="lp-copy" class="primary fp-copy">Copy code</button>
+    </div>`;
+    const cp = $("#lp-copy");
+    if (cp) cp.onclick = () => { navigator.clipboard?.writeText(String(r.code)); cp.textContent = "Copied ✓"; };
+    $("#lp-vin").value = "";
+    loadLongPasses();
+  } catch (e) { out.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
+  finally { btn.disabled = false; }
+}
+async function loadLongGrants() {
+  const box = $("#lg-list"); if (!box) return;
+  try {
+    const r = await api("/api/pass/grants");
+    $("#lg-days").innerHTML = (r.days || []).map((d) => `<option value="${d}">up to ${d} days</option>`).join("");
+    if (!r.grants.length) { box.innerHTML = `<span class="muted">No distributor may create long passes yet.</span>`; return; }
+    const t = el("table");
+    t.innerHTML = `<tr><th>Distributor</th><th>Longest</th><th>Used / quota</th><th>Granted by</th><th></th></tr>`;
+    for (const g of r.grants) {
+      const tr = el("tr");
+      tr.innerHTML = `<td>${esc(g.username)}</td><td>${g.max_days} days</td><td>${g.used} / ${g.quota}</td><td class="muted">${esc(g.granted_by)}</td><td></td>`;
+      const b = el("button", { textContent: "Remove", className: "danger" });
+      b.onclick = async () => {
+        if (!confirm(`Stop ${g.username} from creating long passes? Passes already active keep working until you revoke them.`)) return;
+        try { await api("/api/pass/grants", { method: "POST", body: { username: g.username, quota: 0 } }); loadLongGrants(); } catch (e) { flash(e.message, "err"); }
+      };
+      tr.lastElementChild.appendChild(b); t.appendChild(tr);
+    }
+    box.innerHTML = ""; box.appendChild(t);
+  } catch (e) { box.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; }
+}
+async function saveLongGrant() {
+  const username = ($("#lg-user").value || "").trim();
+  if (!username) { flash("Enter the distributor's username", "err"); return; }
+  try {
+    await api("/api/pass/grants", { method: "POST", body: { username, max_days: parseInt($("#lg-days").value, 10), quota: parseInt($("#lg-quota").value, 10) || 0 } });
+    $("#lg-user").value = ""; flash("Saved"); loadLongGrants();
+  } catch (e) { flash(e.message, "err"); }
+}
 
 // ---- AUDIT ----
 async function renderAudit() {
@@ -369,7 +710,13 @@ $("#p").addEventListener("keydown", (e) => { if (e.key === "Enter") doLogin(); }
 $("#logoutBtn").onclick = doLogout;
 $("#up-submit").onclick = doUpload;
 $("#v-save").onclick = saveVehicle;
-$("#nu-create").onclick = createUser;
+$("#code-gen").onclick = generateCode;
+$("#fp-get").onclick = getFactoryPass;
+$("#mc-refresh").onclick = loadMyCodes;
+$("#lp-get").onclick = createLongPass;
+$("#lp-refresh").onclick = loadLongPasses;
+$("#lg-save").onclick = saveLongGrant;
+$("#nt-send").onclick = sendBroadcast;
 
 // restore session if present
 (async () => {

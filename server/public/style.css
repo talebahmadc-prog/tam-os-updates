@@ -63,6 +63,38 @@ small.hint { color:var(--muted); }
 .detected .d-row { font-size:13px; color:var(--text); }
 .detected code { background:var(--panel); }
 fieldset.scope { border:1px solid var(--border); border-radius:10px; padding:12px 14px; margin:14px 0; }
+
+/* activation-code services: grouped + icons + search */
+.svc-tools { display:flex; gap:10px; align-items:center; margin-bottom:12px; flex-wrap:wrap; }
+.svc-search { flex:1; min-width:200px; }
+.svc-tools .hint { white-space:nowrap; }
+.svc-cat { border:1px solid var(--border); border-radius:10px; margin-bottom:10px; overflow:hidden; background:var(--panel); }
+.svc-cat-hd { display:flex; align-items:center; gap:9px; padding:9px 12px; background:var(--bg); font-weight:600; font-size:13px; cursor:pointer; user-select:none; }
+.svc-cat-hd .ic { font-size:17px; line-height:1; }
+.svc-cat-hd .cnt { color:var(--muted); font-weight:400; font-size:12px; margin-left:auto; }
+.svc-cat-hd .chev { color:var(--muted); font-size:11px; transition:transform .15s; }
+.svc-cat.collapsed .chev { transform:rotate(-90deg); }
+.svc-cat.collapsed .svc-cat-body { display:none; }
+.svc-cat-body { display:grid; grid-template-columns:repeat(auto-fill,minmax(215px,1fr)); gap:2px 14px; padding:9px 12px; }
+.svc-item { display:flex; align-items:center; gap:8px; padding:5px 6px; border-radius:7px; cursor:pointer; }
+.svc-item:hover { background:var(--accent-weak); }
+.svc-item input { margin:0; flex:none; }
+.svc-item .ic { font-size:14px; width:19px; text-align:center; flex:none; }
+.svc-item .nm { flex:1; min-width:0; }
+.svc-item .ct { color:var(--muted); font-size:12px; white-space:nowrap; flex:none; }
+.svc-item.sel { background:var(--accent-weak); }
+.svc-empty { color:var(--muted); font-size:13px; padding:4px 2px; }
 #up-adv { border:1px solid var(--border); border-radius:10px; padding:10px 14px; }
 #up-adv summary { cursor:pointer; color:var(--muted); font-size:13px; user-select:none; }
 #up-adv[open] summary { margin-bottom:4px; color:var(--text); }
+
+/* ---- Factory Pass code result (polished) ---- */
+.fp-card { text-align:center; padding:26px 20px; border:1px solid var(--border); border-radius:16px;
+  background:linear-gradient(180deg, var(--accent-weak), transparent 70%); animation:fpIn .25s ease; }
+.fp-card.fp-any { background:linear-gradient(180deg, var(--ok-weak), transparent 70%); }
+.fp-scope { font-size:13px; font-weight:700; color:var(--muted); letter-spacing:.3px; }
+.fp-code { font-size:clamp(40px,7vw,60px); font-weight:800; letter-spacing:10px;
+  margin:12px 0 8px; font-variant-numeric:tabular-nums; color:var(--text); }
+.fp-sub { font-size:12px; color:var(--muted); margin-bottom:16px; }
+.fp-copy { min-width:150px; }
+@keyframes fpIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }

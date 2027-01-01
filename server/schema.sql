@@ -36,3 +36,16 @@ CREATE TABLE IF NOT EXISTS audit_log (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_log(created_at);
+
+-- Daily Factory Pass codes (6 digits, single-use, 24h). This table was created by hand
+-- in the live D1 and was missing from this file; IF NOT EXISTS makes it a no-op there.
+CREATE TABLE IF NOT EXISTS factory_codes (
+  code       TEXT PRIMARY KEY,
+  vin        TEXT,
+  created_by TEXT,
+  created_at INTEGER,
+  expires_at INTEGER,
+  used_at    INTEGER
+);
+
+-- Long passes (100 / 300 days) live in their own tables: see migrate-long-pass.sql.

@@ -56,6 +56,85 @@ function fpValidUntil(ms = Date.now()) {
   return nextDayChinaMs - 8 * 3600 * 1000; // epoch millis of the next China midnight
 }
 
+// ---- Long passes: a code typed ONCE that keeps a vehicle unlocked for 100 / 300 days ----
+// Security model (nothing secret or long-lived is ever trusted to the car):
+//   * The typed code is 10 random digits (CSPRNG), single-use, and must be typed within
+//     LONG_CODE_REDEEM_S (30 days) of being minted. Guessing is throttled per IP in D1 (passGuard),
+//     independently of the optional RL binding.
+//   * Redeeming it creates an entitlement row HERE, bound to the vehicle's VIN (or device
+//     id when the unit exposes no VIN). The car only receives a random 256-bit token; we
+//     store just its SHA-256, so a database leak can't be replayed.
+//   * The app never learns when the pass ends. Every day it silently calls
+//     /api/pass/renew and gets the normal <=24h window (+ that day's factory code), so
+//     revoking a pass on the platform takes effect within a day and the car's clock can't
+//     stretch it. No key, algorithm or future code ever leaves the server.
+//   * Old app versions only know /api/factory-pass/verify, which never looks at long
+//     codes, so an outdated unit can't burn one.
+const LONG_PASS_DAYS = [100, 300];
+const LONG_CODE_LEN = 10;
+const LONG_CODE_REDEEM_S = 30 * 86400;     // a minted code may be typed any time within a month
+const PASS_MAX_FAILS_PER_HOUR = 10;
+const VIN_RE = /^[A-HJ-NPR-Z0-9]{17}$/;
+const DEVICE_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const TOKEN_RE = /^[a-f0-9]{64}$/;
+const APP_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const NOTICE_MAX_DAYS = 90;
+// Plain text only: drop control characters, collapse runs of blank space, cap the length.
+const cleanText = (v, max) => String(v || "").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").replace(/[ \t]+/g, " ").trim().slice(0, max);
+
+function randomDigits(n) {
+  let out = "";
+  while (out.length < n) {
+    for (const b of crypto.getRandomValues(new Uint8Array(n * 2))) {
+      if (b < 250 && out.length < n) out += String(b % 10);   // 250 = no modulo bias
+    }
+  }
+  return out;
+}
+
+// Failed-guess counter per IP per hour, kept in D1 so it works with or without env.RL.
+async function passGuardBlocked(env, ip) {
+  const win = Math.floor(now() / 3600);
+  const r = await env.DB.prepare("SELECT n FROM pass_attempts WHERE k=? AND win=?").bind("ip:" + ip, win).first();
+  return !!r && r.n >= PASS_MAX_FAILS_PER_HOUR;
+}
+async function passGuardFail(env, ip) {
+  const win = Math.floor(now() / 3600);
+  await env.DB.prepare(
+    "INSERT INTO pass_attempts (k, win, n) VALUES (?,?,1) ON CONFLICT(k, win) DO UPDATE SET n = n + 1"
+  ).bind("ip:" + ip, win).run();
+}
+
+// Today's real head-unit factory code for a vehicle, or null. Same rules as the daily
+// gate: only vehicles on data/install-methods.json -> factoryCodeVehicles, only a real
+// 17-char VIN, and any failure means "no code" (the gate itself still opens).
+async function factoryCodeFor(env, vin, vehicle) {
+  if (!env.STORE_BRIDGE_SECRET || !env.LICENSING || !VIN_RE.test(vin)) return null;
+  try {
+    const cfg = (await new GitHub(env).getFile("data/install-methods.json")).data || {};
+    if (!Array.isArray(cfg.factoryCodeVehicles) || !cfg.factoryCodeVehicles.includes(vehicle)) return null;
+    const resp = await env.LICENSING.fetch(new Request("https://licensing/api/reseller/store-factory", {
+      method: "POST",
+      headers: { "content-type": "application/json", "X-Store-Bridge": env.STORE_BRIDGE_SECRET },
+      body: JSON.stringify({ vin }),
+    }));
+    const d = await resp.json().catch(() => ({}));
+    return d && d.ok && d.code ? d.code : null;
+  } catch (_e) { return null; }
+}
+
+// What a signed-in user may mint: admins everything; a distributor only what an admin
+// granted (longest duration + how many codes in total).
+async function longPassAllowance(env, user) {
+  if (user.role === "admin") return { days: LONG_PASS_DAYS, left: null };
+  const g = await env.DB.prepare("SELECT max_days, quota FROM pass_grants WHERE username=?").bind(user.username).first();
+  if (!g) return { days: [], left: 0 };
+  const used = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM pass_codes WHERE created_by=? AND cancelled_at IS NULL"
+  ).bind(user.username).first();
+  return { days: LONG_PASS_DAYS.filter((d) => d <= g.max_days), left: Math.max(0, g.quota - ((used && used.n) || 0)) };
+}
+
 // base64 <-> utf8 text (for GitHub Contents API)
 function b64encodeUtf8(str) {
   const bytes = enc.encode(str);
@@ -483,6 +562,127 @@ async function api(req, env, path) {
     return json({ ok: true, valid_until: fpValidUntil(), factory_code }, 200, H);
   }
 
+  // ---- APP redeems a LONG pass code (typed once; see "Long passes" above) ----
+  if (path === "/api/pass/redeem" && method === "POST") {
+    const H = { "cache-control": "no-store", "access-control-allow-origin": "*" };
+    const ip = clientIp(req);
+    if (!(await rl(env, "pr:" + ip))) return json({ ok: false, error: "rate limited" }, 429, H);
+    if (await passGuardBlocked(env, ip)) return json({ ok: false, error: "rate limited" }, 429, H);
+    const b = await req.json().catch(() => ({}));
+    const code = String(b.code || "").replace(/\D/g, "");
+    const vinIn = String(b.vin || "").trim().toUpperCase();
+    const vin = VIN_RE.test(vinIn) ? vinIn : "";
+    const device = DEVICE_RE.test(String(b.device || "")) ? String(b.device) : "";
+    const vehicle = String(b.vehicle || "").trim().slice(0, 64);
+    if (code.length !== LONG_CODE_LEN) return json({ ok: false, error: "bad input" }, 400, H);
+    if (!vin && !device) return json({ ok: false, error: "vehicle id required" }, 400, H);
+    const nowS = now();
+    const row = await env.DB.prepare(
+      "SELECT id, days, vin, created_by, redeem_by, used_at, cancelled_at FROM pass_codes WHERE code=?"
+    ).bind(code).first();
+    const bad = async () => { await passGuardFail(env, ip); return json({ ok: false }, 200, H); };
+    if (!row || row.used_at || row.cancelled_at || row.redeem_by <= nowS) return bad();
+    if (row.vin && row.vin !== vin) return bad();           // minted for another vehicle: not claimed
+    // Claim the code and create the pass in ONE transaction: the pass row is only written
+    // if the code is still unused, and a failure can never burn a code without a pass.
+    const token = randomHex(32);
+    const expires = nowS + row.days * 86400;
+    let claimed = false;
+    try {
+      const res = await env.DB.batch([
+        env.DB.prepare(
+          "INSERT INTO passes (code_id, token_hash, vin, device, vehicle, days, created_by, created_at, expires_at, last_seen, renew_count) " +
+          "SELECT id, ?, ?, ?, ?, days, created_by, ?, ?, ?, 0 FROM pass_codes WHERE id=? AND used_at IS NULL AND cancelled_at IS NULL"
+        ).bind(await sha256hex(token), vin, device, vehicle, nowS, expires, nowS, row.id),
+        env.DB.prepare("UPDATE pass_codes SET used_at=? WHERE id=? AND used_at IS NULL AND cancelled_at IS NULL").bind(nowS, row.id),
+      ]);
+      claimed = !!(res && res[0] && res[0].meta && res[0].meta.changes === 1);
+    } catch (_e) { claimed = false; }
+    if (!claimed) return bad();
+    await audit(env, "vehicle", "long_pass_redeem", String(row.id), { vin: vin || "device", days: row.days });
+    return json({
+      ok: true, token,
+      valid_until: Math.min(fpValidUntil(), expires * 1000),   // one day at a time - never the real end date
+      factory_code: await factoryCodeFor(env, vin, vehicle),
+    }, 200, H);
+  }
+
+  // ---- APP renews its long pass for one more day (silent, daily) ----
+  if (path === "/api/pass/renew" && method === "POST") {
+    const H = { "cache-control": "no-store", "access-control-allow-origin": "*" };
+    if (!(await rl(env, "pn:" + clientIp(req)))) return json({ ok: false, error: "rate limited" }, 429, H);
+    const b = await req.json().catch(() => ({}));
+    const token = String(b.token || "");
+    if (!TOKEN_RE.test(token)) return json({ ok: false, gone: true }, 200, H);
+    const vinIn = String(b.vin || "").trim().toUpperCase();
+    const vin = VIN_RE.test(vinIn) ? vinIn : "";
+    const device = DEVICE_RE.test(String(b.device || "")) ? String(b.device) : "";
+    const vehicle = String(b.vehicle || "").trim().slice(0, 64);
+    const nowS = now();
+    const p = await env.DB.prepare(
+      "SELECT id, vin, device, expires_at, revoked_at FROM passes WHERE token_hash=?"
+    ).bind(await sha256hex(token)).first();
+    // gone = this token will never work again, the app should forget it.
+    if (!p || p.expires_at <= nowS) return json({ ok: false, gone: true }, 200, H);
+    // Disabled on the platform: locked, but the car keeps its token so the pass comes
+    // back by itself if it is enabled again.
+    if (p.revoked_at) return json({ ok: false, gone: false, disabled: true }, 200, H);
+    // Wrong vehicle (a copied token, or the unit couldn't read its VIN this time): refuse,
+    // but don't tell the app to forget the token.
+    if (p.vin ? p.vin !== vin : (!p.device || p.device !== device)) return json({ ok: false, gone: false }, 200, H);
+    await env.DB.prepare("UPDATE passes SET last_seen=?, renew_count=renew_count+1, vehicle=? WHERE id=?")
+      .bind(nowS, vehicle, p.id).run();
+    return json({
+      ok: true,
+      valid_until: Math.min(fpValidUntil(), p.expires_at * 1000),
+      // Only ever for the VIN this pass is bound to - never a VIN taken from the request,
+      // and never for a device-bound pass (p.vin = ''), or a pass would become a way to
+      // ask for any vehicle's factory code.
+      factory_code: await factoryCodeFor(env, p.vin, vehicle),
+    }, 200, H);
+  }
+
+  // ---- APP sync: notices for this vehicle + apps the admin assigned to it ----
+  // Anyone gets the broadcast notices. A vehicle that proves itself with its long-pass
+  // token (and matches the vehicle the pass is bound to) also gets the notices addressed
+  // to it and the apps assigned to it. Codes are stripped from what is returned.
+  if (path === "/api/vehicle/sync" && method === "POST") {
+    const H = { "cache-control": "no-store", "access-control-allow-origin": "*" };
+    if (!(await rl(env, "vs:" + clientIp(req)))) return json({ ok: false, error: "rate limited" }, 429, H);
+    const b = await req.json().catch(() => ({}));
+    const token = String(b.token || "");
+    const vinIn = String(b.vin || "").trim().toUpperCase();
+    const vin = VIN_RE.test(vinIn) ? vinIn : "";
+    const device = DEVICE_RE.test(String(b.device || "")) ? String(b.device) : "";
+    const nowS = now();
+    let pass = null;
+    if (TOKEN_RE.test(token)) {
+      const p = await env.DB.prepare("SELECT id, vin, device, expires_at, revoked_at FROM passes WHERE token_hash=?")
+        .bind(await sha256hex(token)).first();
+      if (p && !p.revoked_at && p.expires_at > nowS && (p.vin ? p.vin === vin : (!!p.device && p.device === device))) pass = p;
+    }
+    const rows = pass
+      ? await env.DB.prepare(
+          "SELECT id, pass_id, title, body, created_at FROM notices WHERE expires_at > ? AND (pass_id IS NULL OR pass_id = ?) ORDER BY id DESC LIMIT 20"
+        ).bind(nowS, pass.id).all()
+      : await env.DB.prepare(
+          "SELECT id, pass_id, title, body, created_at FROM notices WHERE expires_at > ? AND pass_id IS NULL ORDER BY id DESC LIMIT 20"
+        ).bind(nowS).all();
+    const notices = (rows.results || []).map((n) => ({ id: n.id, title: n.title, body: n.body, ts: n.created_at * 1000, personal: n.pass_id !== null }));
+    let apps = [];
+    if (pass) {
+      const ids = ((await env.DB.prepare("SELECT app_id FROM pass_apps WHERE pass_id=?").bind(pass.id).all()).results || []).map((r) => r.app_id);
+      if (ids.length) {
+        try {
+          const all = await cachedApps(env);
+          apps = all.filter((a) => ids.includes(a.id) && a.enabled !== false)
+            .map(({ code: _c, searchCode: _s, ...rest }) => rest);          // never hand out the codes
+        } catch (_e) { apps = null; }                                       // unknown right now: the app keeps what it had
+      }
+    }
+    return json({ ok: true, notices, apps }, 200, H);
+  }
+
   // ---- distributor mints a NEW single-use factory code (fresh each time, valid 24h) ----
   if (path === "/api/factory-pass/create" && method === "POST") {
     const u = await currentUser(req, env);
@@ -728,6 +928,182 @@ async function api(req, env, path) {
 
     await audit(env, user.username, "upload_apk", appId, { versionName, versionCode, releaseTag, sha256, sizeBytes: bytes.length });
     return json({ ok: true, apkUrl: asset.browser_download_url, sha256, sizeBytes: bytes.length });
+  }
+
+  // ---- LONG PASSES (platform): mint / list / revoke / who-may-mint ----
+  if (path === "/api/pass/list" && method === "GET") {
+    const allow = await longPassAllowance(env, user);
+    const q =
+      "SELECT c.id, c.code, c.days, c.vin AS code_vin, c.created_by, c.created_at, c.redeem_by, c.used_at, c.cancelled_at, " +
+      "p.id AS pass_id, p.vin AS pass_vin, p.device, p.vehicle, p.expires_at, p.revoked_at, p.last_seen, p.renew_count " +
+      "FROM pass_codes c LEFT JOIN passes p ON p.code_id = c.id ";
+    const rows = isAdmin
+      ? await env.DB.prepare(q + "ORDER BY c.id DESC LIMIT 500").all()
+      : await env.DB.prepare(q + "WHERE c.created_by=? ORDER BY c.id DESC LIMIT 500").bind(user.username).all();
+    const nowS = now();
+    const assigned = {};
+    for (const a of ((await env.DB.prepare("SELECT pass_id, app_id FROM pass_apps").all()).results || [])) (assigned[a.pass_id] ||= []).push(a.app_id);
+    const items = (rows.results || []).map((r) => {
+      let status = "pending";
+      if (r.cancelled_at) status = "cancelled";
+      else if (!r.used_at) status = r.redeem_by <= nowS ? "unused" : "pending";
+      else if (r.expires_at <= nowS) status = "expired";
+      else status = r.revoked_at ? "disabled" : "active";
+      return {
+        id: r.id, status, days: r.days, created_by: r.created_by,
+        code: status === "pending" ? r.code : null,          // a used code is never shown again
+        vin: r.pass_vin || r.code_vin || "", vehicle: r.vehicle || "",
+        on_device_id: !!(r.used_at && !r.pass_vin),
+        created_ms: r.created_at * 1000,
+        redeem_by_ms: r.redeem_by * 1000,
+        used_ms: r.used_at ? r.used_at * 1000 : null,
+        expires_ms: r.expires_at ? r.expires_at * 1000 : null,
+        last_seen_ms: r.last_seen ? r.last_seen * 1000 : null,
+        renews: r.renew_count || 0,
+        apps: (r.pass_id && assigned[r.pass_id]) || [],
+      };
+    });
+    return json({ ok: true, allow, items, redeem_days: LONG_CODE_REDEEM_S / 86400 });
+  }
+  if (path === "/api/pass/create" && method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const days = parseInt(b.days, 10);
+    const vinIn = String(b.vin || "").trim().toUpperCase();
+    if (vinIn && !VIN_RE.test(vinIn)) return json({ error: "VIN must be 17 characters (or leave it empty)" }, 400);
+    const allow = await longPassAllowance(env, user);
+    if (!allow.days.includes(days)) return json({ error: "you are not allowed to create a code of this length" }, 403);
+    if (allow.left !== null && allow.left <= 0) return json({ error: "your long-code quota is used up" }, 403);
+    const nowS = now();
+    let id = null, code = null;
+    for (let i = 0; i < 5 && id === null; i++) {
+      const c = randomDigits(LONG_CODE_LEN);
+      try {
+        const r = await env.DB.prepare(
+          "INSERT INTO pass_codes (code, days, vin, created_by, created_at, redeem_by) VALUES (?,?,?,?,?,?)"
+        ).bind(c, days, vinIn || null, user.username, nowS, nowS + LONG_CODE_REDEEM_S).run();
+        id = r.meta.last_row_id; code = c;
+      } catch (_e) { /* collision with an existing code: draw again */ }
+    }
+    if (id === null) return json({ error: "try again" }, 503);
+    await env.DB.prepare("DELETE FROM pass_attempts WHERE win < ?").bind(Math.floor(nowS / 3600) - 48).run();
+    await audit(env, user.username, "long_pass_create", String(id), { days, vin: vinIn || "first vehicle" });
+    return json({ ok: true, id, code, days, vin: vinIn, redeem_by_ms: (nowS + LONG_CODE_REDEEM_S) * 1000 });
+  }
+  if (path === "/api/pass/revoke" && method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const id = parseInt(b.id, 10);
+    const c = await env.DB.prepare("SELECT id, created_by, used_at FROM pass_codes WHERE id=?").bind(id).first();
+    if (!c || (!isAdmin && c.created_by !== user.username)) return json({ error: "not found" }, 404);
+    const nowS = now();
+    if (c.used_at) {
+      await env.DB.prepare("UPDATE passes SET revoked_at=?, revoked_by=? WHERE code_id=? AND revoked_at IS NULL")
+        .bind(nowS, user.username, id).run();
+    } else {
+      await env.DB.prepare("UPDATE pass_codes SET cancelled_at=? WHERE id=? AND used_at IS NULL").bind(nowS, id).run();
+    }
+    await audit(env, user.username, c.used_at ? "long_pass_disable" : "long_pass_cancel", String(id));
+    return json({ ok: true });
+  }
+  // Re-enable a vehicle that was disabled (its token was kept, so it unlocks by itself).
+  if (path === "/api/pass/enable" && method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const id = parseInt(b.id, 10);
+    const c = await env.DB.prepare("SELECT id, created_by FROM pass_codes WHERE id=?").bind(id).first();
+    if (!c || (!isAdmin && c.created_by !== user.username)) return json({ error: "not found" }, 404);
+    // A distributor may only undo his own disable, never one made by an admin.
+    const p = await env.DB.prepare("SELECT revoked_at, revoked_by FROM passes WHERE code_id=?").bind(id).first();
+    if (!p) return json({ error: "this code has not been used on a vehicle yet" }, 400);
+    if (!isAdmin && p.revoked_at && p.revoked_by !== user.username) return json({ error: "disabled by the admin - only the admin can enable it" }, 403);
+    await env.DB.prepare("UPDATE passes SET revoked_at=NULL, revoked_by=NULL WHERE code_id=?").bind(id).run();
+    await audit(env, user.username, "long_pass_enable", String(id));
+    return json({ ok: true });
+  }
+  // Which apps ONE vehicle sees on top of the public list (admin only: this is how a
+  // hidden app is shown to a single car without giving anyone its code).
+  if (path === "/api/pass/apps" && method === "POST") {
+    if (!isAdmin) return needAdmin();
+    const b = await req.json().catch(() => ({}));
+    const id = parseInt(b.id, 10);
+    const apps = [...new Set(Array.isArray(b.apps) ? b.apps.map(String) : [])];
+    if (apps.length > 100 || apps.some((a) => !APP_ID_RE.test(a))) return json({ error: "bad app list" }, 400);
+    const p = await env.DB.prepare("SELECT id FROM passes WHERE code_id=?").bind(id).first();
+    if (!p) return json({ error: "this code has not been used on a vehicle yet" }, 400);
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM pass_apps WHERE pass_id=?").bind(p.id),
+      ...apps.map((a) => env.DB.prepare("INSERT INTO pass_apps (pass_id, app_id) VALUES (?,?)").bind(p.id, a)),
+    ]);
+    await audit(env, user.username, "long_pass_apps", String(id), { apps });
+    return json({ ok: true, apps });
+  }
+  // ---- NOTICES: a short plain-text message for one vehicle, or for every vehicle ----
+  if (path === "/api/notice/send" && method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const title = cleanText(b.title, 80);
+    const body = cleanText(b.body, 600);
+    const days = Math.min(NOTICE_MAX_DAYS, Math.max(1, parseInt(b.days, 10) || 7));
+    if (!title || !body) return json({ error: "title and message are required" }, 400);
+    let passId = null;
+    if (b.id !== undefined && b.id !== null && b.id !== "") {
+      const c = await env.DB.prepare(
+        "SELECT c.created_by, p.id AS pass_id FROM pass_codes c LEFT JOIN passes p ON p.code_id = c.id WHERE c.id=?"
+      ).bind(parseInt(b.id, 10)).first();
+      if (!c || (!isAdmin && c.created_by !== user.username)) return json({ error: "not found" }, 404);
+      if (!c.pass_id) return json({ error: "this code has not been used on a vehicle yet" }, 400);
+      passId = c.pass_id;
+    } else if (!isAdmin) return needAdmin();                       // only an admin may message every vehicle
+    const nowS = now();
+    const r = await env.DB.prepare(
+      "INSERT INTO notices (pass_id, title, body, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?)"
+    ).bind(passId, title, body, user.username, nowS, nowS + days * 86400).run();
+    await audit(env, user.username, "notice_send", String(r.meta.last_row_id), { to: passId === null ? "all" : "pass " + passId, title });
+    return json({ ok: true, id: r.meta.last_row_id });
+  }
+  if (path === "/api/notice/list" && method === "GET") {
+    const q = "SELECT n.id, n.pass_id, n.title, n.body, n.created_by, n.created_at*1000 AS created_ms, n.expires_at*1000 AS expires_ms, " +
+      "p.vin, p.code_id FROM notices n LEFT JOIN passes p ON p.id = n.pass_id ";
+    const rows = isAdmin
+      ? await env.DB.prepare(q + "ORDER BY n.id DESC LIMIT 100").all()
+      : await env.DB.prepare(q + "WHERE n.created_by=? ORDER BY n.id DESC LIMIT 100").bind(user.username).all();
+    return json({ ok: true, notices: rows.results || [] });
+  }
+  if (path === "/api/notice/delete" && method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const id = parseInt(b.id, 10);
+    const n = await env.DB.prepare("SELECT created_by FROM notices WHERE id=?").bind(id).first();
+    if (!n || (!isAdmin && n.created_by !== user.username)) return json({ error: "not found" }, 404);
+    await env.DB.prepare("DELETE FROM notices WHERE id=?").bind(id).run();
+    await audit(env, user.username, "notice_delete", String(id));
+    return json({ ok: true });
+  }
+  if (path === "/api/pass/grants" && method === "GET") {
+    if (!isAdmin) return needAdmin();
+    const { results } = await env.DB.prepare(
+      "SELECT g.username, g.max_days, g.quota, g.granted_by, g.granted_at*1000 AS granted_ms, " +
+      "(SELECT COUNT(*) FROM pass_codes c WHERE c.created_by = g.username AND c.cancelled_at IS NULL) AS used " +
+      "FROM pass_grants g ORDER BY g.username"
+    ).all();
+    return json({ ok: true, days: LONG_PASS_DAYS, grants: results || [] });
+  }
+  if (path === "/api/pass/grants" && method === "POST") {
+    if (!isAdmin) return needAdmin();
+    const b = await req.json().catch(() => ({}));
+    const username = String(b.username || "").trim();
+    const quota = parseInt(b.quota, 10) || 0;
+    const maxDays = parseInt(b.max_days, 10);
+    if (!username || username.length > 64) return json({ error: "distributor username required" }, 400);
+    if (quota <= 0) {
+      await env.DB.prepare("DELETE FROM pass_grants WHERE username=?").bind(username).run();
+      await audit(env, user.username, "long_pass_grant_remove", username);
+      return json({ ok: true, removed: true });
+    }
+    if (!LONG_PASS_DAYS.includes(maxDays)) return json({ error: "max_days must be one of " + LONG_PASS_DAYS.join(", ") }, 400);
+    if (quota > 10000) return json({ error: "quota too large" }, 400);
+    await env.DB.prepare(
+      "INSERT INTO pass_grants (username, max_days, quota, granted_by, granted_at) VALUES (?,?,?,?,?) " +
+      "ON CONFLICT(username) DO UPDATE SET max_days=excluded.max_days, quota=excluded.quota, granted_by=excluded.granted_by, granted_at=excluded.granted_at"
+    ).bind(username, maxDays, quota, user.username, now()).run();
+    await audit(env, user.username, "long_pass_grant", username, { max_days: maxDays, quota });
+    return json({ ok: true });
   }
 
   // ---- user management (admin only) ----

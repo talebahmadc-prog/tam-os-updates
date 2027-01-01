@@ -35,7 +35,10 @@
     <button role="tab" data-tab="upload" aria-selected="true">Upload APK</button>
     <button role="tab" data-tab="apps" aria-selected="false">Apps</button>
     <button role="tab" data-tab="vehicles" aria-selected="false">Vehicles</button>
-    <button role="tab" data-tab="users" aria-selected="false" class="admin-only">Users</button>
+    <button role="tab" data-tab="codes" aria-selected="false" class="uploader-only">Activation codes</button>
+    <button role="tab" data-tab="factory" aria-selected="false">Factory Pass</button>
+    <button role="tab" data-tab="longpass" aria-selected="false">Long passes</button>
+    <button role="tab" data-tab="mycodes" aria-selected="false">My codes</button>
     <button role="tab" data-tab="audit" aria-selected="false" class="admin-only">Audit</button>
   </div>
 
@@ -61,6 +64,13 @@
           <label class="row"><input type="radio" name="up-scope" id="up-all" checked /> All vehicles</label>
           <label class="row"><input type="radio" name="up-scope" id="up-spec" /> Specific vehicles</label>
           <div class="checks" id="up-vehchecks"></div>
+        </fieldset>
+
+        <fieldset class="scope">
+          <legend>Private app <span class="muted">(optional)</span></legend>
+          <label class="row"><input type="checkbox" id="up-private" /> Hidden from the store — install only via a code</label>
+          <label class="field" style="margin-top:8px;"><span>Install code <span class="muted">(digits; leave empty to auto-generate 6)</span></span>
+            <input id="up-code" placeholder="e.g. 123456" inputmode="numeric" autocomplete="off" /></label>
         </fieldset>
 
         <details id="up-adv">
@@ -112,18 +122,103 @@
       <div class="card"><div class="hd">Vehicles</div><div class="bd"><div id="veh-list"></div></div></div>
     </section>
 
-    <!-- USERS -->
-    <section data-pane="users" class="hidden">
-      <div class="card"><div class="hd">Create user</div><div class="bd">
-        <div class="grid2">
-          <label class="field"><span>Username</span><input id="nu-name" /></label>
-          <label class="field"><span>Password (min 8)</span><input id="nu-pass" type="password" /></label>
-          <label class="field"><span>Role</span><select id="nu-role"><option value="uploader">uploader</option><option value="admin">admin</option></select></label>
+    <!-- ACTIVATION CODES (distributors) -->
+    <section data-pane="codes" class="hidden">
+      <div class="card"><div class="hd">Create an activation code</div><div class="bd">
+        <p class="muted" style="margin-top:0;">Generate a one-time code and send it to your customer. They enter it in the TAM Store app to activate. The code works for <b>24 hours</b> (platform time) and <b>once</b>. Tokens are taken from your account only when the customer activates — never now.</p>
+
+        <label class="field"><span>VIN <span class="muted">(optional)</span></span>
+          <input id="code-vin" placeholder="Leave empty for a plain store unlock" autocomplete="off" /></label>
+
+        <fieldset class="scope">
+          <legend>Services to activate <span class="muted">(optional)</span></legend>
+          <div class="svc-tools">
+            <input id="code-search" class="svc-search" placeholder="🔍  Search services…" autocomplete="off" />
+            <small class="hint" id="code-selcount"></small>
+            <button type="button" id="code-clear-sel">Clear selection</button>
+          </div>
+          <div id="code-svcs"><span class="muted">Loading services…</span></div>
+          <p class="muted" style="font-size:12px;margin:6px 0 0;">If none selected, the code is a plain TAM Store unlock.</p>
+        </fieldset>
+
+        <div class="row" style="margin-top:14px;align-items:center;">
+          <button class="primary" id="code-gen">Generate activation code</button>
+          <small class="hint" id="code-total"></small>
         </div>
-        <button class="primary" id="nu-create">Create user</button>
+        <div id="code-out" style="margin-top:14px;"></div>
       </div></div>
-      <div class="card"><div class="hd">Users</div><div class="bd"><div id="users-list"></div></div></div>
     </section>
+
+    <!-- FACTORY PASS (daily factory code) -->
+    <section data-pane="factory" class="hidden">
+      <div class="card"><div class="hd">Factory Pass</div><div class="bd">
+        <p class="muted" style="margin-top:0;">Generate a fresh <b>single-use</b> factory code, valid for <b>24 hours</b>. A new, unique code is created each time. The customer types it into the car's <b>Factory Pass</b> screen once to allow installing apps for the day. This does not spend any tokens.</p>
+        <label class="field"><span>Vehicle VIN <span class="muted">— optional; leave empty for a code that works on <b>any</b> vehicle</span></span>
+          <input id="fp-vin" placeholder="e.g. LUZBGAFB1NA156411  (as shown in the app's top bar)" autocomplete="off" style="text-transform:uppercase" /></label>
+        <div class="row" style="margin-top:14px;align-items:center;gap:12px;">
+          <button class="primary" id="fp-get">Generate code</button>
+          <small class="hint">With a VIN → that one vehicle. Without → any vehicle. One use only.</small>
+        </div>
+        <div id="fp-out" style="margin-top:18px;"></div>
+      </div></div>
+    </section>
+
+    <!-- LONG PASSES (100 / 300 days) -->
+    <section data-pane="longpass" class="hidden">
+      <div class="card"><div class="hd">Long pass</div><div class="bd">
+        <p class="muted" style="margin-top:0;">A code the customer types <b>once</b>; the vehicle then stays unlocked for the whole period without a daily code. The pass lives on the server and is locked to the first vehicle that uses the code: the car never stores the end date, and you can revoke it here at any time. The code itself can be typed any time within <b>30 days</b> of creating it.</p>
+        <div id="lp-mint">
+          <div class="row" style="gap:12px;align-items:flex-end;flex-wrap:wrap;">
+            <label class="field" style="min-width:130px;"><span>Duration</span><select id="lp-days"></select></label>
+            <label class="field" style="flex:1;min-width:260px;"><span>Vehicle VIN <span class="muted">— optional; empty = locks to the first vehicle that types it</span></span>
+              <input id="lp-vin" placeholder="17 characters" autocomplete="off" maxlength="17" style="text-transform:uppercase" /></label>
+            <button class="primary" id="lp-get">Generate long code</button>
+          </div>
+          <small class="hint" id="lp-quota"></small>
+        </div>
+        <div id="lp-none" class="notice err hidden">Your account is not allowed to create long passes. Ask the administrator.</div>
+        <div id="lp-out" style="margin-top:18px;"></div>
+      </div></div>
+      <div class="card"><div class="hd">Vehicles &amp; codes <button id="lp-refresh" style="float:right;padding:2px 10px;">Refresh</button></div><div class="bd">
+        <p class="muted" style="margin-top:0;">Every long code you created and the vehicle it ended up on. <b>Disable</b> locks a vehicle within a day (Enable brings it back without a new code). <span class="admin-only"><b>Apps</b> shows chosen apps to that one vehicle only — including hidden ones, with no code. </span><b>Notify</b> sends that vehicle a message.</p>
+        <div id="lp-list" style="overflow-x:auto;"></div>
+      </div></div>
+      <div class="card"><div class="hd">Notifications</div><div class="bd">
+        <p class="muted" style="margin-top:0;">A short text message shown inside the store app the next time it is opened (and within a few minutes while it is open). To message one vehicle, use <b>Notify</b> on its row above.</p>
+        <div class="admin-only">
+          <div class="row" style="gap:12px;align-items:flex-end;flex-wrap:wrap;">
+            <label class="field" style="flex:1;min-width:200px;"><span>Title — to <b>every</b> vehicle (store v4.0+)</span><input id="nt-title" maxlength="80" autocomplete="off" /></label>
+            <label class="field" style="width:120px;"><span>Show for (days)</span><input id="nt-days" type="number" min="1" max="90" value="7" /></label>
+          </div>
+          <label class="field" style="margin-top:10px;"><span>Message</span><textarea id="nt-body" rows="3" maxlength="600" style="width:100%;"></textarea></label>
+          <div class="row" style="margin-top:10px;"><button class="primary" id="nt-send">Send to all vehicles</button></div>
+        </div>
+        <div id="nt-list" style="margin-top:14px;overflow-x:auto;"></div>
+      </div></div>
+      <div class="card admin-only"><div class="hd">Who may create long passes</div><div class="bd">
+        <p class="muted" style="margin-top:0;">Admins always can. A distributor can only after you add them here. Quota = how many long codes they may create in total; set it to 0 to remove them.</p>
+        <div class="row" style="gap:12px;align-items:flex-end;flex-wrap:wrap;">
+          <label class="field"><span>Distributor username</span><input id="lg-user" autocomplete="off" /></label>
+          <label class="field"><span>Longest duration</span><select id="lg-days"></select></label>
+          <label class="field" style="width:110px;"><span>Quota</span><input id="lg-quota" type="number" min="0" value="5" /></label>
+          <button id="lg-save">Save</button>
+        </div>
+        <div id="lg-list" style="margin-top:14px;"></div>
+      </div></div>
+    </section>
+
+    <!-- MY CODES -->
+    <section data-pane="mycodes" class="hidden">
+      <div class="card"><div class="hd">My codes</div><div class="bd">
+        <p class="muted" style="margin-top:0;">Every activation and Factory Pass code you generated — whether it was used and when, whether it's still valid, and when it expires.</p>
+        <div class="row" style="margin-bottom:12px;align-items:center;gap:12px;">
+          <button id="mc-refresh">Refresh</button>
+          <small class="hint" id="mc-count"></small>
+        </div>
+        <div id="mc-list"></div>
+      </div></div>
+    </section>
+
 
     <!-- AUDIT -->
     <section data-pane="audit" class="hidden">

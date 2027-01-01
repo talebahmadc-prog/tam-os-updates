@@ -26,6 +26,12 @@
   // directly. The store uses only its /api/reseller/login endpoint — no DB access.
   "services": [
     { "binding": "LICENSING", "service": "neta-licensing" }
+  ],
+  // Per-client-IP rate limit (env.RL) shielding the public brute-forceable code /
+  // PII endpoints (/api/private-app, /api/distributor). namespace_id is distinct
+  // from the licensing worker's (2001/2002) so counters don't collide.
+  "ratelimits": [
+    { "name": "RL", "namespace_id": "2003", "simple": { "limit": 20, "period": 60 } }
   ]
   // Secret (never in vars): the GitHub token used to commit JSON and upload
   // APKs to Releases. Set it with:
