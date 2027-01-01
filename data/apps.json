@@ -298,7 +298,9 @@
           "changelog": "Imported from D:\\Apps",
           "updatedAt": "2026-11-13"
         }
-      ]
+      ],
+      "private": true,
+      "searchCode": "5994"
     },
     {
       "id": "app-revanced-android-youtube-qsm",
@@ -330,8 +332,9 @@
         }
       ],
       "iconUrl": "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/youtube.png",
-      "private": false,
-      "code": ""
+      "private": true,
+      "code": "",
+      "searchCode": "5994"
     },
     {
       "id": "byd-equalizer",
