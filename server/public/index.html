@@ -3,79 +3,170 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>TAM OS Store — Admin</title>
+<meta name="color-scheme" content="light dark" />
+<title>TAM OS Store — Platform</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232457d6'/%3E%3Cpath d='M9 10h14v3.4h-5.2V23h-3.6v-9.6H9z' fill='%23fff'/%3E%3C/svg%3E" />
 <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-<!-- Login -->
-<div id="login" class="login-wrap">
-  <div class="card">
-    <div class="hd">TAM OS Store — Sign in</div>
-    <div class="bd">
-      <div id="loginErr" class="notice err hidden"></div>
-      <label class="field"><span>Username</span><input id="u" autocomplete="username" /></label>
-      <label class="field"><span>Password</span><input id="p" type="password" autocomplete="current-password" /></label>
-      <button class="primary" id="loginBtn" style="width:100%">Sign in</button>
-      <p class="muted" style="font-size:12px;margin-top:10px;">Distributors: sign in with your Neta licensing username &amp; password.</p>
-    </div>
-  </div>
+
+<!-- Sign in -->
+<div id="login" class="login-wrap hidden">
+  <form class="login-card" id="loginForm" autocomplete="on">
+    <div class="brand"><span class="logo">T</span><div><b>TAM OS Store</b><small>Distributor and admin platform</small></div></div>
+    <div id="loginErr" class="notice err hidden" role="alert"></div>
+    <label class="field"><span>Username</span><input id="u" autocomplete="username" autocapitalize="none" spellcheck="false" required /></label>
+    <label class="field"><span>Password</span><input id="p" type="password" autocomplete="current-password" required /></label>
+    <button class="primary big" id="loginBtn" type="submit">Sign in</button>
+    <p class="muted small">Distributors: sign in with your Neta licensing username and password.</p>
+  </form>
 </div>
 
 <!-- App shell -->
-<div id="app" class="hidden">
-  <header>
-    <h1>TAM OS Store</h1>
-    <span class="muted" id="repoLine"></span>
-    <div class="spacer"></div>
-    <span id="whoami" class="muted"></span>
-    <button id="logoutBtn">Sign out</button>
-  </header>
-
-  <div class="tabs" role="tablist">
-    <button role="tab" data-tab="upload" aria-selected="true">Upload APK</button>
-    <button role="tab" data-tab="apps" aria-selected="false">Apps</button>
-    <button role="tab" data-tab="vehicles" aria-selected="false">Vehicles</button>
-    <button role="tab" data-tab="codes" aria-selected="false" class="uploader-only">Activation codes</button>
-    <button role="tab" data-tab="factory" aria-selected="false">Factory Pass</button>
-    <button role="tab" data-tab="longpass" aria-selected="false">Vehicles &amp; passes</button>
-    <button role="tab" data-tab="mycodes" aria-selected="false">My codes</button>
-    <button role="tab" data-tab="audit" aria-selected="false" class="admin-only">Audit</button>
-  </div>
+<div id="app" class="shell hidden">
+  <aside class="side">
+    <div class="brand"><span class="logo">T</span><div><b>TAM OS Store</b><small>Platform</small></div></div>
+    <nav id="nav" role="tablist" aria-label="Sections">
+      <button role="tab" data-tab="codes" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/></svg><span>Codes</span></button>
+      <button role="tab" data-tab="cars" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11l1.5-4.5A2 2 0 0 1 8.4 5h7.2a2 2 0 0 1 1.9 1.5L19 11"/><rect x="3" y="11" width="18" height="6" rx="2"/><circle cx="7.5" cy="17.5" r="1.5"/><circle cx="16.5" cy="17.5" r="1.5"/></svg><span>Vehicles</span></button>
+      <button role="tab" data-tab="messages" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>Messages</span></button>
+      <button role="tab" data-tab="apps" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg><span>Apps</span></button>
+      <button role="tab" data-tab="models" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg><span>Models</span></button>
+      <button role="tab" data-tab="activation" aria-selected="false" class="uploader-only"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4z"/></svg><span>Activation</span></button>
+      <button role="tab" data-tab="dealers" aria-selected="false" class="admin-only"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/></svg><span>Distributors</span></button>
+      <button role="tab" data-tab="audit" aria-selected="false" class="admin-only"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg><span>Audit</span></button>
+    </nav>
+    <div class="me">
+      <div class="me-who"><b id="whoami"></b><small id="whorole"></small></div>
+      <button id="logoutBtn" class="small">Sign out</button>
+    </div>
+  </aside>
 
   <main>
-    <div id="msg"></div>
+    <!-- ===================== CODES (home) ===================== -->
+    <section data-pane="codes">
+      <div class="page-hd"><div><h2>Codes</h2><p class="sub">Create a code and send it to the customer. They type it once in the store's code box.</p></div></div>
 
-    <!-- UPLOAD -->
-    <section data-pane="upload">
-      <div class="card"><div class="hd">Upload an app</div><div class="bd">
+      <div class="card mint"><div class="bd">
+        <div class="mint-grid">
+          <div class="mint-form">
+            <div class="lbl">Code type</div>
+            <div class="seg" id="nc-type" role="radiogroup" aria-label="Code type"></div>
+            <p class="hint" id="nc-type-hint"></p>
+
+            <label class="field" for="nc-vin"><span>Vehicle VIN <em>optional</em></span></label>
+            <div class="vin-wrap" id="nc-vin-wrap">
+              <input id="nc-vin" placeholder="17 characters" autocomplete="off" autocapitalize="characters" spellcheck="false" dir="ltr" aria-describedby="nc-vin-msg" />
+              <span class="vin-count" id="nc-vin-count"></span>
+            </div>
+            <p class="hint" id="nc-vin-msg"></p>
+            <div class="chips" id="nc-suggest"></div>
+            <div id="nc-known"></div>
+
+            <button class="primary big" id="nc-create" type="button">Create code</button>
+          </div>
+          <div class="mint-out" id="nc-out" aria-live="polite"></div>
+        </div>
+      </div></div>
+
+      <div class="card"><div class="hd"><span>Your codes</span><span class="spacer"></span><button id="cl-refresh" class="small">Refresh</button></div><div class="bd">
+        <div class="toolbar">
+          <div class="chips" id="cl-filter"></div>
+          <input id="cl-find" class="find" placeholder="Find a code or VIN" autocomplete="off" />
+        </div>
+        <div id="cl-list"></div>
+        <details class="help"><summary>About the codes</summary>
+          <p><b>Daily code</b>: 6 digits, works <b>once</b>, for <b>24 hours</b>. It unlocks installing apps on one car for the day. It does not spend tokens.</p>
+          <p><b>Long code</b> (100 or 300 days): 6 digits, typed <b>once</b> in the same box as a daily code, within <b>30 days</b> of creating it. The car then stays unlocked for the whole period with no daily codes. The pass lives on the platform and is locked to the first vehicle that uses the code; the car never shows when it ends, and you can disable it from <b>Vehicles</b> at any time. With a VIN, a long code is useless to any other vehicle.</p>
+          <p>A used code is never shown again. An unused long code can be cancelled. <span id="cl-scope-note"></span></p>
+        </details>
+      </div></div>
+    </section>
+
+    <!-- ===================== VEHICLES (cars in the field) ===================== -->
+    <section data-pane="cars" class="hidden">
+      <div class="page-hd"><div><h2>Vehicles</h2><p class="sub">Every car that has accepted a code. Give or extend a long pass, message a car, or disable it.</p></div>
+        <button id="lp-refresh">Refresh</button></div>
+      <div class="card"><div class="bd">
+        <div class="toolbar">
+          <div class="chips" id="vh-filter"></div>
+          <input id="vh-find" class="find" placeholder="Find by VIN or model" autocomplete="off" />
+        </div>
+        <div id="vh-list"></div>
+        <details class="help"><summary>How this list works</summary>
+          <p>A vehicle appears here the first time it accepts a code — a daily code or a long one — on store v4.1 or newer (long-pass vehicles on v4.0 too).</p>
+          <p>Press a row, or its <b>Manage</b> button, to open everything you can do to that car. <b>Give a long pass</b> / <b>Add days</b> works straight from here, with nothing to type in the car. <b>Message</b> sends it a message. <span class="admin-only"><b>Send an app</b> shows one app on that car with an Install button and tells you when it is installed; <b>Its app list</b> edits the whole list of apps that car sees. </span><b>Disable</b> locks a long-pass vehicle within a day; <b>Enable</b> unlocks it again without a new code.</p>
+          <p>The end date of a pass is shown only here, never in the car.</p>
+        </details>
+      </div></div>
+    </section>
+
+    <!-- ===================== MESSAGES ===================== -->
+    <section data-pane="messages" class="hidden">
+      <div class="page-hd"><div><h2>Messages</h2><p class="sub">A short text shown inside the store app: a window in the middle of the screen, plus the store's Messages page.</p></div></div>
+
+      <div class="card admin-only"><div class="hd">New message to many vehicles</div><div class="bd">
+        <div class="lbl">Send to</div>
+        <div class="seg radio">
+          <label><input type="radio" name="nt-scope" id="nt-all" checked /><span><b>All vehicles</b><small>every car that uses the store</small></span></label>
+          <label><input type="radio" name="nt-scope" id="nt-some" /><span><b>Chosen models</b><small>only the models you tick</small></span></label>
+        </div>
+        <div id="nt-models-box" class="hidden">
+          <div class="checks" id="nt-models"></div>
+          <p class="hint">A car gets the message when the model shown at the top of its store is one of the ticked ones. A store where nobody chose a model shows the first model in the list, and counts as that model. The number is how many vehicles in the Vehicles list report that model.</p>
+        </div>
+        <div class="row top-gap">
+          <span id="nt-ready-box"></span>
+          <label class="field narrow"><span>Show for (days)</span><input id="nt-days" type="number" min="1" max="90" value="7" /></label>
+        </div>
+        <div id="nt-langs"></div>
+        <div class="row top-gap"><button class="primary" id="nt-send">Send to all vehicles</button></div>
+      </div></div>
+
+      <div class="notice info">To message <b>one vehicle</b>, open <a href="#cars">Vehicles</a>, press its row, then <b>Message</b>.</div>
+
+      <div class="card"><div class="hd"><span>Sent messages</span><span class="spacer"></span><button id="nt-refresh" class="small">Refresh</button></div><div class="bd">
+        <div id="nt-list"></div>
+        <details class="help"><summary>When does a car show a message?</summary>
+          <p>Within about a minute while the store is open, otherwise the next time it is opened (the window and the Messages page need store v4.2+; a message to many vehicles reaches store v4.0+). <b>Status</b> is reported by vehicles on store v4.1 or newer.</p>
+        </details>
+      </div></div>
+    </section>
+
+    <!-- ===================== APPS ===================== -->
+    <section data-pane="apps" class="hidden">
+      <div class="page-hd"><div><h2>Apps</h2><p class="sub">The apps in the store, and which vehicle models each one opens on.</p></div>
+        <button class="primary" id="up-open">Upload APK</button></div>
+
+      <div class="card hidden" id="up-card"><div class="hd"><span>Upload an app</span><span class="spacer"></span><button id="up-close" class="small" type="button">Close</button></div><div class="bd">
         <label class="dropzone" id="up-drop" for="up-file">
           <input id="up-file" type="file" accept=".apk,application/vnd.android.package-archive" hidden />
           <div class="dz-icon">⬆</div>
           <div class="dz-main">Choose an APK file</div>
-          <div class="dz-sub muted">Package name and version fill in automatically</div>
+          <div class="dz-sub muted">or drop it here — package name and version fill in automatically</div>
         </label>
         <div id="up-detected" class="detected hidden"></div>
 
-        <label class="field" id="up-name-wrap" style="margin-top:14px;"><span>App name</span>
+        <label class="field top-gap" id="up-name-wrap"><span>App name</span>
           <input id="up-name" placeholder="fills in from the APK" /></label>
 
         <fieldset class="scope">
           <legend>Opens on</legend>
-          <label class="row"><input type="radio" name="up-scope" id="up-all" checked /> All vehicles</label>
-          <label class="row"><input type="radio" name="up-scope" id="up-spec" /> Specific vehicles</label>
+          <label class="row"><input type="radio" name="up-scope" id="up-all" checked /> All models</label>
+          <label class="row"><input type="radio" name="up-scope" id="up-spec" /> Specific models</label>
           <div class="checks" id="up-vehchecks"></div>
         </fieldset>
 
         <fieldset class="scope">
           <legend>Private app <span class="muted">(optional)</span></legend>
           <label class="row"><input type="checkbox" id="up-private" /> Hidden from the store — install only via a code</label>
-          <label class="field" style="margin-top:8px;"><span>Install code <span class="muted">(digits; leave empty to auto-generate 6)</span></span>
-            <input id="up-code" placeholder="e.g. 123456" inputmode="numeric" autocomplete="off" /></label>
+          <label class="field top-gap"><span>Install code <span class="muted">(digits; leave empty to auto-generate 6)</span></span>
+            <input id="up-code" placeholder="digits only" inputmode="numeric" autocomplete="off" /></label>
         </fieldset>
 
         <details id="up-adv">
           <summary>Advanced (optional)</summary>
-          <div class="grid2" style="margin-top:12px;">
+          <div class="grid2 top-gap">
             <label class="field"><span>App id</span><input id="up-newid" placeholder="auto from package" /></label>
             <label class="field"><span>Package name</span><input id="up-pkg" placeholder="auto from APK" /></label>
             <label class="field"><span>Category</span><select id="up-cat"></select></label>
@@ -88,155 +179,124 @@
           <label class="field"><span>Changelog</span><input id="up-changelog" placeholder="What changed" /></label>
         </details>
 
-        <div class="row" style="margin-top:14px;">
+        <div class="row top-gap">
           <button class="primary" id="up-submit" disabled>Upload</button>
           <small class="hint" id="up-hint">Pick an APK to begin.</small>
         </div>
-        <div id="up-result" style="margin-top:10px;"></div>
+        <div id="up-result" class="top-gap"></div>
       </div></div>
-    </section>
 
-    <!-- APPS -->
-    <section data-pane="apps" class="hidden">
-      <div class="card"><div class="hd">Apps — compatibility (all vehicles or specific)</div><div class="bd">
+      <div class="card"><div class="bd">
+        <div class="toolbar">
+          <input id="apps-find" class="find" placeholder="Find an app by name, id or package" autocomplete="off" />
+          <span class="muted small" id="apps-count"></span>
+        </div>
         <div id="apps-list"></div>
       </div></div>
-      <div class="card" id="app-editor-card" class="hidden"><div class="hd" id="app-editor-title">Edit app</div>
-        <div class="bd" id="app-editor"></div></div>
     </section>
 
-    <!-- VEHICLES -->
-    <section data-pane="vehicles" class="hidden">
-      <div class="card"><div class="hd">Add / edit a vehicle</div><div class="bd">
+    <!-- ===================== MODELS (vehicle catalog) ===================== -->
+    <section data-pane="models" class="hidden">
+      <div class="page-hd"><div><h2>Models</h2><p class="sub">The vehicle models the store knows. Apps and messages are matched to these.</p></div>
+        <button class="primary" id="v-new">Add a model</button></div>
+
+      <div class="card hidden" id="v-card"><div class="hd" id="v-card-title">Add a model</div><div class="bd">
         <div class="grid2">
-          <label class="field"><span>Id (kebab-case)</span><input id="v-id" placeholder="neta-u" /></label>
+          <label class="field"><span>Id (kebab-case)</span><input id="v-id" placeholder="neta-u" autocapitalize="none" spellcheck="false" /></label>
           <label class="field"><span>Name</span><input id="v-name" placeholder="NETA U" /></label>
           <label class="field"><span>Brand</span><input id="v-brand" placeholder="NETA" /></label>
           <label class="field"><span>Model</span><input id="v-model" placeholder="U / U-II" /></label>
           <label class="field"><span>Android version</span><input id="v-os" type="number" min="1" placeholder="10" /></label>
           <label class="field"><span>Chipset</span><input id="v-chip" placeholder="sa8155" /></label>
-          <label class="field"><span>Tags (comma)</span><input id="v-tags" placeholder="neta-u, qualcomm, tam-os" /></label>
         </div>
-        <button class="primary" id="v-save">Save vehicle</button>
+        <label class="field"><span>Tags (comma separated)</span><input id="v-tags" placeholder="neta-u, qualcomm, tam-os" /></label>
+        <div class="row"><button class="primary" id="v-save">Save model</button><button id="v-cancel" type="button">Cancel</button></div>
       </div></div>
-      <div class="card"><div class="hd">Vehicles</div><div class="bd"><div id="veh-list"></div></div></div>
+
+      <div class="card"><div class="bd"><div id="veh-list"></div></div></div>
+
+      <div class="card admin-only"><div class="hd">Install methods</div><div class="bd">
+        <p class="muted flush">How each model installs an app, and which models need the head-unit factory code. This is kept in the platform database, not in the repository, and a store (v4.3+) is only given its model's method at the moment of an install, while the car has a valid code or a running long pass. Nothing here is stored inside the store app.</p>
+        <details class="help"><summary>Field reference</summary>
+          <p><b>installer</b>: <code>"session"</code> (the system installer; <code>installerPackage</code>, <code>reinstall</code>, <code>allowDowngrade</code>, <code>grantAll</code>) or <code>"steps"</code> (commands run on the car, one list of words per step, no shell). In a step the store fills in <code>{apk}</code> (the downloaded file), <code>{name}</code> (its file name) and <code>{size}</code>. <b>cleanup</b> steps always run afterwards. <b>expect</b>: a word the last step must print. <b>serveOldStores</b>: while <code>true</code>, stores older than v4.3 still get a model's old-style settings without a code; set it to <code>false</code> once every car is on v4.3.</p>
+        </details>
+        <div id="im-state" class="muted small"></div>
+        <textarea id="im-json" class="code-area" rows="20" spellcheck="false" autocomplete="off" dir="ltr" aria-label="Install methods (JSON)"></textarea>
+        <div id="im-check" class="small"></div>
+        <div class="row top-gap">
+          <button class="primary" id="im-save">Save install methods</button>
+          <button type="button" id="im-reload">Reload</button>
+        </div>
+      </div></div>
     </section>
 
-    <!-- ACTIVATION CODES (distributors) -->
-    <section data-pane="codes" class="hidden">
-      <div class="card"><div class="hd">Create an activation code</div><div class="bd">
-        <p class="muted" style="margin-top:0;">Generate a one-time code and send it to your customer. They enter it in the TAM Store app to activate. The code works for <b>24 hours</b> (platform time) and <b>once</b>. Tokens are taken from your account only when the customer activates — never now.</p>
+    <!-- ===================== ACTIVATION CODES (distributors) ===================== -->
+    <section data-pane="activation" class="hidden">
+      <div class="page-hd"><div><h2>Activation codes</h2><p class="sub">A one-time code that activates services for your customer in the TAM Store app.</p></div></div>
+      <div class="card"><div class="bd">
+        <p class="muted flush">The code works for <b>24 hours</b> (platform time) and <b>once</b>. Tokens are taken from your account only when the customer activates — never now.</p>
 
-        <label class="field"><span>VIN <span class="muted">(optional)</span></span>
-          <input id="code-vin" placeholder="Leave empty for a plain store unlock" autocomplete="off" /></label>
+        <label class="field"><span>VIN <em>optional</em></span>
+          <input id="code-vin" placeholder="Leave empty for a plain store unlock" autocomplete="off" dir="ltr" /></label>
 
         <fieldset class="scope">
           <legend>Services to activate <span class="muted">(optional)</span></legend>
           <div class="svc-tools">
-            <input id="code-search" class="svc-search" placeholder="🔍  Search services…" autocomplete="off" />
+            <input id="code-search" class="svc-search" placeholder="Search services…" autocomplete="off" />
             <small class="hint" id="code-selcount"></small>
-            <button type="button" id="code-clear-sel">Clear selection</button>
+            <button type="button" id="code-clear-sel" class="small">Clear selection</button>
           </div>
           <div id="code-svcs"><span class="muted">Loading services…</span></div>
-          <p class="muted" style="font-size:12px;margin:6px 0 0;">If none selected, the code is a plain TAM Store unlock.</p>
+          <p class="hint">If none selected, the code is a plain TAM Store unlock.</p>
         </fieldset>
 
-        <div class="row" style="margin-top:14px;align-items:center;">
+        <div class="row top-gap">
           <button class="primary" id="code-gen">Generate activation code</button>
           <small class="hint" id="code-total"></small>
         </div>
-        <div id="code-out" style="margin-top:14px;"></div>
+        <div id="code-out" class="top-gap"></div>
       </div></div>
     </section>
 
-    <!-- FACTORY PASS (daily factory code) -->
-    <section data-pane="factory" class="hidden">
-      <div class="card"><div class="hd">Factory Pass</div><div class="bd">
-        <p class="muted" style="margin-top:0;">Generate a fresh <b>single-use</b> factory code, valid for <b>24 hours</b>. A new, unique code is created each time. The customer types it into the car's <b>Factory Pass</b> screen once to allow installing apps for the day. This does not spend any tokens.</p>
-        <label class="field"><span>Vehicle VIN <span class="muted">— optional; leave empty for a code that works on <b>any</b> vehicle</span></span>
-          <input id="fp-vin" placeholder="e.g. LUZBGAFB1NA156411  (as shown in the app's top bar)" autocomplete="off" style="text-transform:uppercase" /></label>
-        <div class="row" style="margin-top:14px;align-items:center;gap:12px;">
-          <button class="primary" id="fp-get">Generate code</button>
-          <small class="hint">With a VIN → that one vehicle. Without → any vehicle. One use only.</small>
-        </div>
-        <div id="fp-out" style="margin-top:18px;"></div>
-      </div></div>
-    </section>
-
-    <!-- LONG PASSES (100 / 300 days) -->
-    <section data-pane="longpass" class="hidden">
-      <div class="card"><div class="hd">Long pass</div><div class="bd">
-        <p class="muted" style="margin-top:0;">A code the customer types <b>once</b>; the vehicle then stays unlocked for the whole period without a daily code. The pass lives on the server and is locked to the first vehicle that uses the code: the car never stores the end date, and you can revoke it here at any time. The code itself can be typed any time within <b>30 days</b> of creating it.</p>
-        <div id="lp-mint">
-          <div class="row" style="gap:12px;align-items:flex-end;flex-wrap:wrap;">
-            <label class="field" style="min-width:130px;"><span>Duration</span><select id="lp-days"></select></label>
-            <label class="field" style="flex:1;min-width:260px;"><span>Vehicle VIN <span class="muted">— optional; empty = locks to the first vehicle that types it</span></span>
-              <input id="lp-vin" placeholder="17 characters" autocomplete="off" maxlength="17" style="text-transform:uppercase" /></label>
-            <button class="primary" id="lp-get">Generate long code</button>
-          </div>
-          <small class="hint" id="lp-quota"></small>
-        </div>
-        <div id="lp-none" class="notice err hidden">Your account is not allowed to create long passes. Ask the administrator.</div>
-        <div id="lp-out" style="margin-top:18px;"></div>
-      </div></div>
-      <div class="card"><div class="hd">Vehicles <button id="lp-refresh" style="float:right;padding:2px 10px;">Refresh</button></div><div class="bd">
-        <p class="muted" style="margin-top:0;">Every vehicle that has had a code accepted — a daily code or a long one — on store v4.1 or newer (long-pass vehicles on v4.0 too). <b>Long pass</b> gives a vehicle a long pass straight from here, or adds days, with nothing to type in the car. <b>Notify</b> sends it a message. <span class="admin-only"><b>Send app</b> shows one app on that car with an Install button and tells you when it is installed; <b>Apps</b> edits the whole list. </span><b>Disable</b> locks a long-pass vehicle within a day.</p>
-        <div class="row" style="gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
-          <label class="field" style="min-width:220px;"><span>Show</span><select id="vh-filter">
-            <option value="all">All vehicles</option><option value="long">With a long pass</option><option value="daily">Daily codes only</option>
-            <option value="ending">Long pass ending within 30 days</option><option value="old">Store older than v4.1</option></select></label>
-          <label class="field" style="flex:1;min-width:200px;"><span>Find</span><input id="vh-find" placeholder="VIN or model" autocomplete="off" /></label>
-          <span class="muted" id="vh-count"></span>
-        </div>
-        <div id="vh-list" style="overflow-x:auto;"></div>
-      </div></div>
-      <div class="card"><div class="hd">Long codes not used yet</div><div class="bd">
-        <div id="lp-list" style="overflow-x:auto;"></div>
-      </div></div>
-      <div class="card"><div class="hd">Notifications</div><div class="bd">
-        <p class="muted" style="margin-top:0;">A short text message shown inside the store app: a window in the middle of the screen plus the <b>Messages</b> page (store v4.2+), within about a minute while the store is open, otherwise the next time it is opened. To message one vehicle, use <b>Notify</b> on its row above. <b>Status</b> is reported by vehicles on store v4.1 or newer.</p>
-        <div class="admin-only">
-          <div style="font-weight:600;margin-bottom:6px;">Message to <b>every</b> vehicle (store v4.0+)</div>
-          <div class="row" style="gap:12px;align-items:flex-end;flex-wrap:wrap;">
-            <span id="nt-ready-box"></span>
-            <label class="field" style="width:120px;"><span>Show for (days)</span><input id="nt-days" type="number" min="1" max="90" value="7" /></label>
-          </div>
-          <div id="nt-langs"></div>
-          <div class="row" style="margin-top:10px;"><button class="primary" id="nt-send">Send to all vehicles</button></div>
-        </div>
-        <div id="nt-list" style="margin-top:14px;overflow-x:auto;"></div>
-      </div></div>
-      <div class="card admin-only"><div class="hd">Who may create long passes</div><div class="bd">
-        <p class="muted" style="margin-top:0;">Admins always can. A distributor can only after you add them here. Quota = how many long codes they may create in total; set it to 0 to remove them.</p>
-        <div class="row" style="gap:12px;align-items:flex-end;flex-wrap:wrap;">
-          <label class="field"><span>Distributor username</span><input id="lg-user" autocomplete="off" /></label>
+    <!-- ===================== DISTRIBUTORS (admin) ===================== -->
+    <section data-pane="dealers" class="hidden">
+      <div class="page-hd"><div><h2>Distributors</h2><p class="sub">Who may create long codes (100 / 300 days). Admins always can; every distributor can create daily codes.</p></div></div>
+      <div class="card"><div class="hd">Allow a distributor</div><div class="bd">
+        <div class="row end-align">
+          <label class="field grow"><span>Distributor username</span><input id="lg-user" autocomplete="off" autocapitalize="none" spellcheck="false" /></label>
           <label class="field"><span>Longest duration</span><select id="lg-days"></select></label>
-          <label class="field" style="width:110px;"><span>Quota</span><input id="lg-quota" type="number" min="0" value="5" /></label>
-          <button id="lg-save">Save</button>
+          <label class="field narrow"><span>Quota</span><input id="lg-quota" type="number" min="0" value="5" /></label>
+          <div class="field"><button class="primary" id="lg-save">Save</button></div>
         </div>
-        <div id="lg-list" style="margin-top:14px;"></div>
+        <p class="hint">Quota = how many long codes they may create in total. Saving the same username again changes its limits.</p>
       </div></div>
+      <div class="card"><div class="bd"><div id="lg-list"></div></div></div>
     </section>
 
-    <!-- MY CODES -->
-    <section data-pane="mycodes" class="hidden">
-      <div class="card"><div class="hd">My codes</div><div class="bd">
-        <p class="muted" style="margin-top:0;">Every activation and Factory Pass code you generated — whether it was used and when, whether it's still valid, and when it expires.</p>
-        <div class="row" style="margin-bottom:12px;align-items:center;gap:12px;">
-          <button id="mc-refresh">Refresh</button>
-          <small class="hint" id="mc-count"></small>
-        </div>
-        <div id="mc-list"></div>
-      </div></div>
-    </section>
-
-
-    <!-- AUDIT -->
+    <!-- ===================== AUDIT (admin) ===================== -->
     <section data-pane="audit" class="hidden">
-      <div class="card"><div class="hd">Audit log (latest 200)</div><div class="bd"><div id="audit-list"></div></div></div>
+      <div class="page-hd"><div><h2>Audit</h2><p class="sub">The latest 200 actions on the platform.</p></div>
+        <button id="audit-refresh">Refresh</button></div>
+      <div class="card"><div class="bd">
+        <div class="toolbar"><input id="audit-find" class="find" placeholder="Find by user, action or target" autocomplete="off" /></div>
+        <div id="audit-list"></div>
+      </div></div>
     </section>
   </main>
 </div>
+
+<div id="toasts" aria-live="polite"></div>
+
+<dialog id="ask">
+  <form method="dialog">
+    <h3 id="ask-title"></h3>
+    <p id="ask-text"></p>
+    <div class="row end">
+      <button value="cancel" id="ask-cancel">Cancel</button>
+      <button value="ok" id="ask-ok" class="primary">Confirm</button>
+    </div>
+  </form>
+</dialog>
 
 <script src="/apk.js"></script>
 <script src="/app.js"></script>
