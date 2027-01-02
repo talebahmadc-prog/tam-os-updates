@@ -35,6 +35,8 @@ raw.exec(`INSERT INTO pass_codes (id, code, days, vin, created_by, created_at, r
   INSERT INTO notices (id, pass_id, title, body, created_by, created_at, expires_at) VALUES (901, NULL, 'old broadcast', 'x', 'boss', 1, 2);`);
 raw.exec(fs.readFileSync(ROOT + "migrate-vehicles.sql", "utf8"));
 raw.exec(fs.readFileSync(ROOT + "migrate-notice-lang.sql", "utf8"));
+raw.exec(fs.readFileSync(ROOT + "migrate-notice-models.sql", "utf8"));
+raw.exec(fs.readFileSync(ROOT + "migrate-settings.sql", "utf8"));
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const nowS = () => Math.floor(Date.now() / 1000);
 function session(username, role) {
@@ -42,7 +44,10 @@ function session(username, role) {
   raw.prepare("INSERT INTO sessions (id, username, role, csrf, created_at, expires_at) VALUES (?,?,?,?,?,?)").run(sha(token), username, role, csrf, nowS(), nowS() + 3600);
   return { token, csrf };
 }
-async function call(path, { method = "GET", body, s, ip = "1.1.1.1", csrf = true } = {}) {
+// A wrong code locks its address for a minute. Most checks here are about something else,
+// so that lock is lifted before every request unless a check asks to keep it (keepLock).
+async function call(path, { method = "GET", body, s, ip = "1.1.1.1", csrf = true, keepLock = false } = {}) {
+  if (!keepLock) raw.exec("DELETE FROM pass_attempts WHERE win = -1");
   const h = { "cf-connecting-ip": ip };
   if (body) h["content-type"] = "application/json";
   if (s) { h.cookie = "tamsid=" + s.token; if (csrf && method !== "GET") h["x-csrf-token"] = s.csrf; }
@@ -72,7 +77,7 @@ ok("admin grants dealer1 (100d, quota 2)", r.status === 200 && r.j.ok, JSON.stri
 r = await call("/api/pass/create", { method: "POST", body: { days: 300 }, s: dist });
 ok("dealer1 cannot mint 300d (max 100)", r.status === 403, JSON.stringify(r));
 r = await call("/api/pass/create", { method: "POST", body: { days: 100 }, s: dist });
-ok("dealer1 mints 100d code", r.status === 200 && /^\d{10}$/.test(r.j.code), JSON.stringify(r));
+ok("dealer1 mints 100d code (6 digits)", r.status === 200 && /^[1-9]\d{5}$/.test(r.j.code), JSON.stringify(r));
 const code1 = r.j.code, id1 = r.j.id;
 r = await call("/api/pass/create", { method: "POST", body: { days: 100, vin: VIN2 }, s: dist });
 ok("dealer1 mints 2nd code (VIN-locked)", r.status === 200, JSON.stringify(r));
@@ -86,8 +91,8 @@ ok("old /factory-pass/verify rejects long code", r.j.ok === false, JSON.stringif
 ok("...and long code still unused", raw.prepare("SELECT used_at FROM pass_codes WHERE id=?").get(id1).used_at === null);
 
 // --- redeem
-r = await call("/api/pass/redeem", { method: "POST", body: { code: "123456", vin: VIN } });
-ok("redeem with 6 digits -> 400", r.status === 400, JSON.stringify(r));
+r = await call("/api/pass/redeem", { method: "POST", body: { code: "12345", vin: VIN } });
+ok("redeem with 5 digits -> 400", r.status === 400, JSON.stringify(r));
 r = await call("/api/pass/redeem", { method: "POST", body: { code: code1 } });
 ok("redeem with no VIN/device -> 400", r.status === 400, JSON.stringify(r));
 r = await call("/api/pass/redeem", { method: "POST", body: { code: codeVinLocked, vin: VIN, vehicle: "neta-v" }, ip: "2.2.2.2" });
@@ -319,7 +324,7 @@ raw.prepare("INSERT INTO factory_codes (code, vin, created_by, created_at, expir
 r = await call("/api/factory-pass/verify", { method: "POST", body: { code: "654321", vin: VIN, vehicle: "neta-v" } });
 ok("daily 6-digit code still works on old endpoint", r.j.ok === true && r.j.valid_until > Date.now(), JSON.stringify(r));
 const codes = new Set(); for (let i = 0; i < 300; i++) codes.add((await call("/api/pass/create", { method: "POST", body: { days: 100 }, s: admin })).j.code);
-ok("300 minted codes are all distinct 10-digit strings", codes.size === 300 && [...codes].every((c) => /^\d{10}$/.test(c)));
+ok("300 minted codes are all distinct 6-digit strings", codes.size === 300 && [...codes].every((c) => /^[1-9]\d{5}$/.test(c)));
 // --- factory code is only ever derived for the VIN the pass is bound to
 r = await call("/api/pass/create", { method: "POST", body: { days: 100 }, s: admin });
 r = await call("/api/pass/redeem", { method: "POST", body: { code: r.j.code, vin: VIN, vehicle: "neta-v" }, ip: "6.6.6.1" });
@@ -368,7 +373,7 @@ ok("3.5 / 4.0 daily verify: same fields as before, no token", r.j.ok === true &&
 ok("...and no vehicle row is created for them", raw.prepare("SELECT COUNT(*) AS n FROM vehicles WHERE vin=?").get(VIN3).n === 0);
 r = await call("/api/pass/create", { method: "POST", body: { days: 100 }, s: admin });
 r = await call("/api/pass/redeem", { method: "POST", body: { code: r.j.code, vin: "L4ZCLNT0000000040", vehicle: "neta-v", device: "device40device40" }, ip: "3.1.1.2" });
-ok("4.0 redeem: same fields as before", r.j.ok === true && keys(r.j) === "factory_code,ok,token,valid_until", keys(r.j));
+ok("4.0 redeem: the fields it knows, plus long", r.j.ok === true && keys(r.j) === "factory_code,long,ok,token,valid_until", keys(r.j));
 const tok40 = r.j.token;
 r = await call("/api/pass/renew", { method: "POST", body: { token: tok40, vin: "L4ZCLNT0000000040", vehicle: "neta-v", device: "device40device40" } });
 ok("4.0 renew: same fields as before", r.j.ok === true && keys(r.j) === "factory_code,ok,valid_until", keys(r.j));
@@ -557,6 +562,227 @@ raw.exec("ALTER TABLE vehicles_gone RENAME TO vehicles");
   n = (k.j.notices || []).find((x) => x.id === nid2);
   ok("a damaged language table never breaks sync", k.j.ok === true && !!n && n.title === "مرحبا", JSON.stringify(n));
   for (const id of [nid, nid2, nid3]) await call("/api/notice/delete", { method: "POST", body: { id }, s: admin });
+}
+
+// --- notices for chosen models only
+{
+  daily("888002"); daily("888003");
+  const XV = "LNBKMDLX000000001", XD = "model-dev-x0001", VV = "LNBKMDLV000000001", VD = "model-dev-v0001";
+  let k = await call("/api/factory-pass/verify", { method: "POST", body: { code: "888002", vin: XV, vehicle: "neta-x", device: XD, ver: 29 }, ip: "3.4.1.1" });
+  const xTok = k.j.token;
+  k = await call("/api/factory-pass/verify", { method: "POST", body: { code: "888003", vin: VV, vehicle: "neta-v", device: VD, ver: 29 }, ip: "3.4.1.2" });
+  const vTok = k.j.token;
+  const count = () => raw.prepare("SELECT COUNT(*) AS n FROM notices").get().n;
+  const sync = async (body, ip = "3.4.1.9") => (await call("/api/vehicle/sync", { method: "POST", body, ip })).j;
+  const has = (j, id) => (j.notices || []).some((x) => x.id === id);
+  const T = { title: "For NETA X and S", body: "Only these two models.", days: 2 };
+  const before = count();
+  k = await call("/api/notice/send", { method: "POST", body: { ...T, models: ["neta-x"] }, s: dist });
+  ok("a distributor cannot message a model -> 403", k.status === 403, JSON.stringify(k));
+  k = await call("/api/notice/send", { method: "POST", body: { ...T, models: [] }, s: admin });
+  ok("an empty model list is refused, never sent to everyone", k.status === 400, JSON.stringify(k));
+  k = await call("/api/notice/send", { method: "POST", body: { ...T, models: "neta-x" }, s: admin });
+  ok("a model list that is not a list is refused", k.status === 400, JSON.stringify(k));
+  k = await call("/api/notice/send", { method: "POST", body: { ...T, models: ["neta-x", "neta-v,neta-s"] }, s: admin });
+  ok("a model id with a comma is refused", k.status === 400, JSON.stringify(k));
+  k = await call("/api/notice/send", { method: "POST", body: { ...T, models: ["neta x"] }, s: admin });
+  ok("a malformed model id is refused", k.status === 400, JSON.stringify(k));
+  const vehX = raw.prepare("SELECT id FROM vehicles WHERE vin=?").get(XV).id;
+  k = await call("/api/notice/send", { method: "POST", body: { ...T, vehicle_id: vehX, models: ["neta-x"] }, s: admin });
+  ok("one vehicle and a model list together are refused", k.status === 400, JSON.stringify(k));
+  ok("none of the refused requests stored a notice", count() === before, String(count() - before));
+
+  k = await call("/api/notice/send", { method: "POST", body: { ...T, models: ["neta-x", "NETA-S", "neta-x"] }, s: admin });
+  ok("admin sends to two models", k.j.ok === true, JSON.stringify(k));
+  const mid = k.j.id;
+  ok("the models are stored once each, lower case, between commas", raw.prepare("SELECT models FROM notices WHERE id=?").get(mid).models === ",neta-x,neta-s,", "");
+  ok("a known car of that model gets it", has(await sync({ token: xTok, vin: XV, device: XD, vehicle: "neta-x", ver: 29 }, "3.4.1.1"), mid));
+  ok("a car of that model with no token gets it", has(await sync({ vin: "LNBKMDLS000000001", vehicle: "neta-s" }), mid));
+  ok("upper-case model id still matches", has(await sync({ vehicle: "NETA-X" }), mid));
+  ok("a known car that sends no model is matched on the one it reported before", has(await sync({ token: xTok, vin: XV, device: XD, ver: 29 }, "3.4.1.1"), mid));
+  ok("a known car of another model does not get it", !has(await sync({ token: vTok, vin: VV, device: VD, vehicle: "neta-v", ver: 29 }, "3.4.1.2"), mid));
+  ok("another model with no token does not get it", !has(await sync({ vehicle: "neta-v" }), mid));
+  ok("a car that picked no model does not get it", !has(await sync({ vin: "LNBKMDLN000000001" }), mid));
+  ok("part of a model id does not match", !has(await sync({ vehicle: "neta" }), mid) && !has(await sync({ vehicle: "x" }), mid) && !has(await sync({ vehicle: "neta-x-pro" }), mid));
+  ok("a made-up model string with commas does not match", !has(await sync({ vehicle: "neta-v,neta-x" }), mid) && !has(await sync({ vehicle: "," }), mid));
+
+  k = await call("/api/notice/send", { method: "POST", body: { title: "Large 2022", body: "One long id.", models: ["neta-u-large-2022"] }, s: admin });
+  const mid2 = k.j.id;
+  ok("a shorter id is not matched inside a longer one", !has(await sync({ vehicle: "neta-u" }), mid2) && !has(await sync({ vehicle: "neta-u-large-2023" }), mid2) && has(await sync({ vehicle: "neta-u-large-2022" }), mid2));
+  k = await call("/api/notice/send", { method: "POST", body: { title: "Everyone", body: "No model chosen." }, s: admin });
+  const mid3 = k.j.id;
+  ok("a notice with no models still reaches every car", has(await sync({ vehicle: "neta-v" }), mid3) && has(await sync({}), mid3) && has(await sync({ token: xTok, vin: XV, device: XD, vehicle: "neta-x", ver: 29 }, "3.4.1.1"), mid3));
+
+  // receipts count only for cars of the chosen models
+  await sync({ token: vTok, vin: VV, device: VD, vehicle: "neta-v", ver: 29, shown: [mid], read: [mid] }, "3.4.1.2");
+  ok("a receipt from a car of another model is ignored", raw.prepare("SELECT COUNT(*) AS n FROM notice_receipts WHERE notice_id=?").get(mid).n === 0, "");
+  await sync({ token: xTok, vin: XV, device: XD, vehicle: "neta-x", ver: 29, shown: [mid], read: [mid] }, "3.4.1.1");
+  k = await call("/api/notice/list", { s: admin });
+  const row = (k.j.notices || []).find((x) => x.id === mid), rowAll = (k.j.notices || []).find((x) => x.id === mid3);
+  ok("platform list names the models and counts the receipt", !!row && row.all === true && row.models.join() === "neta-x,neta-s" && row.shown_n === 1 && row.read_n === 1, JSON.stringify(row));
+  ok("a notice for everyone lists no models", !!rowAll && rowAll.all === true && rowAll.models.length === 0, JSON.stringify(rowAll));
+  const au = raw.prepare("SELECT detail FROM audit_log WHERE action='notice_send' AND target=?").get(String(mid));
+  ok("the audit log says which models", !!au && String(au.detail).includes("models neta-x,neta-s"), JSON.stringify(au));
+  for (const id of [mid, mid2, mid3]) await call("/api/notice/delete", { method: "POST", body: { id }, s: admin });
+}
+
+// --- one wrong code locks the address for a minute (daily and long codes alike)
+{
+  const IP = "7.7.1.1", GV = "LNBKGRD0000000001", GD = "guard-dev-00001";
+  const body = (code, extra = {}) => ({ code, vin: GV, vehicle: "neta-v", device: GD, ver: 29, ...extra });
+  const fails = () => (raw.prepare("SELECT n FROM pass_attempts WHERE k=? AND win>=0").get("ip:" + IP) || { n: 0 }).n;
+  daily("777001");
+  let k = await call("/api/factory-pass/verify", { method: "POST", body: body("111111"), ip: IP });
+  ok("a wrong daily code is refused and counted", k.status === 200 && k.j.ok === false && fails() === 1, JSON.stringify(k));
+  k = await call("/api/factory-pass/verify", { method: "POST", body: body("777001"), ip: IP, keepLock: true });
+  ok("inside the minute even the right code is not looked at", k.status === 429 && k.j.error === "wait" && k.j.retry_after > 0 && k.j.retry_after <= 60, JSON.stringify(k));
+  ok("...the code is not burned and the try is not counted", raw.prepare("SELECT used_at FROM factory_codes WHERE code='777001'").get().used_at === null && fails() === 1);
+  k = await call("/api/pass/redeem", { method: "POST", body: body("222222"), ip: IP, keepLock: true });
+  ok("the lock covers the long-code endpoint too", k.status === 429 && k.j.error === "wait", JSON.stringify(k));
+  k = await call("/api/factory-pass/verify", { method: "POST", body: body("777001"), ip: "7.7.1.2", keepLock: true });
+  ok("another address is not locked", k.j.ok === true, JSON.stringify(k));
+  daily("777002");
+  raw.prepare("UPDATE pass_attempts SET n = n - 61 WHERE k=? AND win=-1").run("last:" + IP);
+  k = await call("/api/factory-pass/verify", { method: "POST", body: body("777002"), ip: IP, keepLock: true });
+  ok("after a minute the right code works", k.j.ok === true, JSON.stringify(k));
+  // ten wrong codes in an hour lock the address for the rest of the hour, whichever endpoint
+  for (let i = 0; i < 9; i++) await call("/api/factory-pass/verify", { method: "POST", body: body(String(300000 + i)), ip: IP });
+  daily("777003");
+  k = await call("/api/factory-pass/verify", { method: "POST", body: body("777003"), ip: IP });
+  ok("ten wrong daily codes lock the address for the hour", k.status === 429 && k.j.retry_after > 60 === (3600 - (nowS() % 3600) > 60), JSON.stringify(k));
+  raw.exec("DELETE FROM pass_attempts");
+}
+
+// --- long codes are 6 digits and go through the same endpoint as daily codes
+{
+  const IP = "7.7.2.1", UV = "LNBKUNF0000000001", UD = "unified-dev-0001";
+  let k = await call("/api/pass/create", { method: "POST", body: { days: 100 }, s: admin });
+  const lc = k.j.code, lid = k.j.id;
+  k = await call("/api/factory-pass/verify", { method: "POST", body: { code: lc, vin: UV, vehicle: "neta-v", device: UD, ver: 27 }, ip: IP });
+  ok("a store too old to hold a pass cannot burn a long code", k.j.ok === false && raw.prepare("SELECT used_at FROM pass_codes WHERE id=?").get(lid).used_at === null, JSON.stringify(k));
+  k = await call("/api/factory-pass/verify", { method: "POST", body: { code: lc, vin: UV, vehicle: "neta-v", device: UD, ver: 30 }, ip: IP });
+  ok("a long code typed like a daily one starts the pass", k.j.ok === true && k.j.long === true && /^[a-f0-9]{64}$/.test(k.j.token || "") && k.j.valid_until - Date.now() <= 24 * 3600 * 1000 + 5000 && k.j.factory_code === "FC-" + UV, JSON.stringify(k.j));
+  const uTok = k.j.token;
+  const p = raw.prepare("SELECT days, vin FROM passes WHERE code_id=?").get(lid);
+  ok("...a 100-day pass bound to that VIN", !!p && p.days === 100 && p.vin === UV, JSON.stringify(p));
+  k = await call("/api/vehicle/sync", { method: "POST", body: { token: uTok, vin: UV, device: UD, vehicle: "neta-v", ver: 30 }, ip: IP });
+  ok("...and the car is known and entitled", k.j.known === true && k.j.entitled === true, JSON.stringify(k.j));
+  k = await call("/api/factory-pass/verify", { method: "POST", body: { code: lc, vin: "LNBKUNF0000000002", vehicle: "neta-v", device: "unified-dev-0002", ver: 30 }, ip: "7.7.2.2" });
+  ok("the same long code cannot be used twice", k.j.ok === false, JSON.stringify(k.j));
+  // the same digits can be an old, used daily code: the long code still works
+  k = await call("/api/pass/create", { method: "POST", body: { days: 100 }, s: admin });
+  raw.prepare("INSERT OR REPLACE INTO factory_codes (code, vin, created_by, created_at, expires_at, used_at) VALUES (?, NULL, 'dealer1', 1, 2, 1)").run(k.j.code);
+  k = await call("/api/factory-pass/verify", { method: "POST", body: { code: k.j.code, vin: "LNBKUNF0000000003", vehicle: "neta-v", device: "unified-dev-0003", ver: 30 }, ip: "7.7.2.3" });
+  ok("digits of a used daily code still work as a live long code", k.j.ok === true && k.j.long === true, JSON.stringify(k.j));
+  // a store older than 4.3 tells the two kinds apart by length: for it these digits stay a wrong code
+  k = await call("/api/pass/create", { method: "POST", body: { days: 100 }, s: admin });
+  const oldLc = k.j.code;
+  k = await call("/api/factory-pass/verify", { method: "POST", body: { code: oldLc, vin: "LNBKUNF0000000004", vehicle: "neta-v", device: "unified-dev-0004", ver: 29 }, ip: "7.7.2.4" });
+  ok("store 4.2: a long code in the daily box is refused", k.j.ok === false && !k.j.token, JSON.stringify(k.j));
+  ok("store 4.2: and the long code is left unused", raw.prepare("SELECT used_at FROM pass_codes WHERE code = ?").get(oldLc).used_at === null);
+  // a daily code needs the unit's VIN: without one it is left unused and no wrong try is counted
+  daily("777301");
+  k = await call("/api/factory-pass/verify", { method: "POST", body: { code: "777301", vin: "", vehicle: "neta-v", device: "unified-dev-0005", ver: 30 }, ip: "7.7.2.5" });
+  ok("a daily code with no VIN answers 'vin'", k.status === 200 && k.j.ok === false && k.j.error === "vin", JSON.stringify(k.j));
+  ok("and stays unused", raw.prepare("SELECT used_at FROM factory_codes WHERE code = '777301'").get().used_at === null);
+  k = await call("/api/factory-pass/verify", { method: "POST", body: { code: "777301", vin: "LNBKUNF0000000005", vehicle: "neta-v", device: "unified-dev-0005", ver: 30 }, ip: "7.7.2.5", keepLock: true });
+  ok("and is not locked out for it: the same code works once the VIN is sent", k.j.ok === true && !k.j.long, JSON.stringify(k.j));
+  // a new code never equals one that is live in the other table
+  const live = new Set(raw.prepare("SELECT code FROM pass_codes WHERE used_at IS NULL AND cancelled_at IS NULL").all().map((x) => x.code));
+  let clash = 0;
+  for (let i = 0; i < 40; i++) { k = await call("/api/factory-pass/create", { method: "POST", body: {}, s: dist }); if (live.has(k.j.code)) clash++; }
+  ok("daily codes are 6 digits and never equal a live long code", clash === 0 && /^[1-9]\d{5}$/.test(k.j.code), String(clash));
+  raw.exec("DELETE FROM pass_attempts");
+}
+
+// --- install methods: in the database, given only to a car that may install right now
+{
+  const IP = "7.7.3.1", MV = "LNBKNST0000000001", MD = "install-dev-0001";
+  const im = (body, ip = IP) => call("/api/install-method", { method: "POST", body, ip });
+  // before an admin saves anything, the old repository file still answers (no change on the day of the switch)
+  let k = await call("/api/install-methods", { s: admin });
+  ok("nothing saved yet: the repository file is what the platform uses", k.j.source === "repo" && k.j.config.factoryCodeVehicles.join() === "neta-v", JSON.stringify(k.j));
+  k = await call("/api/install-methods", { s: dist });
+  ok("a distributor cannot read the install methods", k.status === 403, JSON.stringify(k));
+  const CFG = { factoryCodeVehicles: ["neta-v", "neta-aya"], default: { installer: "session", grantAll: true },
+    vehicles: { "test-steps": { installer: "steps", steps: [["echo", "{apk}"], ["echo", "{name}"]], cleanup: [["echo", "done"]], expect: "ok", grantAll: false },
+                "test-ident": { installer: "session", installerPackage: "com.example.installer", grantAll: false } } };
+  k = await call("/api/install-methods", { method: "POST", body: { config: CFG }, s: dist });
+  ok("a distributor cannot save them", k.status === 403, JSON.stringify(k));
+  for (const [name, bad] of Object.entries({
+    "steps that are not lists": { vehicles: { x: { installer: "steps", steps: ["echo hi"] } } },
+    "installer steps with no steps": { vehicles: { x: { installer: "steps" } } },
+    "an unknown installer": { default: { installer: "magic" } },
+    "a bad model id": { vehicles: { "bad id": {} } },
+    "a control character in a step": { vehicles: { x: { installer: "steps", steps: [["echo", "a\nb"]] } } },
+    "too many steps": { vehicles: { x: { installer: "steps", steps: Array(9).fill(["echo"]) } } },
+  })) {
+    k = await call("/api/install-methods", { method: "POST", body: { config: bad }, s: admin });
+    ok("refused: " + name, k.status === 400, JSON.stringify(k));
+  }
+  ok("nothing was stored by the refused saves", raw.prepare("SELECT COUNT(*) AS n FROM settings").get().n === 0);
+  k = await call("/api/install-methods", { method: "POST", body: { config: { ...CFG, junk: 1 } }, s: admin });
+  ok("admin saves the install methods", k.j.ok === true && k.j.config.junk === undefined && k.j.config.serveOldStores === true, JSON.stringify(k.j));
+  k = await call("/api/install-methods", { s: admin });
+  ok("...and the platform now reads them from the database", k.j.source === "platform" && k.j.updated_by === "boss" && k.j.config.vehicles["test-steps"].steps.length === 2, JSON.stringify(k.j));
+  const au = raw.prepare("SELECT detail FROM audit_log WHERE action='install_methods_save' ORDER BY id DESC").get();
+  ok("the audit log names the models, never the commands", !!au && au.detail.includes("test-steps") && !au.detail.includes("echo"), JSON.stringify(au));
+
+  // who gets a method
+  k = await im({ vin: MV, device: MD, vehicle: "test-steps" });
+  ok("no token: no method", k.status === 403 && k.j.recipe === undefined, JSON.stringify(k));
+  k = await im({ token: "a".repeat(64), vin: MV, device: MD, vehicle: "test-steps" });
+  ok("a made-up token: no method", k.status === 403, JSON.stringify(k));
+  daily("777101");
+  k = await call("/api/factory-pass/verify", { method: "POST", body: { code: "777101", vin: MV, vehicle: "test-steps", device: MD, ver: 30 }, ip: IP });
+  const mTok = k.j.token;
+  k = await im({ token: mTok, vin: MV, device: MD, vehicle: "test-steps" });
+  ok("a car with today's code gets its model's steps", k.j.ok === true && k.j.recipe.installer === "steps" && k.j.recipe.steps[0].join(" ") === "echo {apk}" && k.j.recipe.cleanup.length === 1 && k.j.recipe.grantAll === false && k.j.recipe.reinstall === true, JSON.stringify(k.j));
+  k = await im({ token: mTok, vin: MV, device: MD, vehicle: "test-ident" });
+  ok("...or another model's settings when the store is set to it", k.j.recipe.installer === "session" && k.j.recipe.installerPackage === "com.example.installer", JSON.stringify(k.j));
+  k = await im({ token: mTok, vin: MV, device: MD, vehicle: "neta-v" });
+  ok("a model with nothing special gets the defaults", k.j.ok === true && k.j.recipe.installer === "session" && k.j.recipe.installerPackage === "" && k.j.recipe.steps === undefined, JSON.stringify(k.j));
+  k = await im({ token: mTok, vin: "LNBKNST0000000009", device: MD, vehicle: "test-steps" });
+  ok("the token on another VIN: no method", k.status === 403, JSON.stringify(k));
+  raw.prepare("UPDATE vehicles SET code_at = code_at - 2*86400 WHERE vin=?").run(MV);
+  k = await im({ token: mTok, vin: MV, device: MD, vehicle: "test-steps" });
+  ok("the code was two days ago: no method", k.status === 403 && k.j.error === "locked", JSON.stringify(k));
+  k = await im({ token: mTok, vin: MV, device: MD, vehicle: "test-steps", for: "self" });
+  ok("...but a known car may still update the store itself, and learns nothing about its model", k.j.ok === true && k.j.recipe.installer === "session" && k.j.recipe.installerPackage === "" && k.j.recipe.steps === undefined && k.j.recipe.cleanup === undefined && k.j.recipe.expect === undefined, JSON.stringify(k.j));
+  raw.prepare("UPDATE vehicles SET code_at = code_at + 2*86400 WHERE vin=?").run(MV);
+  k = await im({ token: mTok, vin: MV, device: MD, vehicle: "test-steps", for: "self" });
+  ok("with a valid code the store update gets the model's own method", k.j.ok === true && k.j.recipe.installer === "steps", JSON.stringify(k.j));
+  raw.prepare("UPDATE vehicles SET code_at = code_at - 2*86400 WHERE vin=?").run(MV);
+  k = await im({ vin: MV, device: MD, vehicle: "test-steps", for: "self" });
+  ok("an unknown car gets nothing, even for a store update", k.status === 403, JSON.stringify(k));
+  const vehM = raw.prepare("SELECT id FROM vehicles WHERE vin=?").get(MV).id;
+  k = await call("/api/vehicle/pass", { method: "POST", body: { id: vehM, days: 100 }, s: admin });
+  k = await im({ token: mTok, vin: MV, device: MD, vehicle: "test-steps" });
+  ok("a running long pass: method given", k.j.ok === true, JSON.stringify(k.j));
+  await call("/api/vehicle/disable", { method: "POST", body: { id: vehM }, s: admin });
+  k = await im({ token: mTok, vin: MV, device: MD, vehicle: "test-steps" });
+  ok("a disabled vehicle: no method", k.status === 403, JSON.stringify(k));
+  await call("/api/vehicle/enable", { method: "POST", body: { id: vehM }, s: admin });
+
+  // stores before 4.3 (no proof of anything): never the steps
+  k = await call("/api/install-method?vehicle=test-steps");
+  ok("old stores never get a step-by-step method", k.j.ok === true && k.j.recipe.installer === "session" && k.j.recipe.steps === undefined && k.j.recipe.cleanup === undefined && !JSON.stringify(k.j).includes("echo"), JSON.stringify(k.j));
+  k = await call("/api/install-method?vehicle=test-ident");
+  ok("old stores still get an old-style model setting while that is switched on", k.j.recipe.installerPackage === "com.example.installer", JSON.stringify(k.j));
+  await call("/api/install-methods", { method: "POST", body: { config: { ...CFG, serveOldStores: false } }, s: admin });
+  k = await call("/api/install-method?vehicle=test-ident");
+  ok("...and only the defaults once it is switched off", k.j.ok === true && k.j.recipe.installerPackage === "" && k.j.recipe.installer === "session", JSON.stringify(k.j));
+  k = await im({ token: mTok, vin: MV, device: MD, vehicle: "test-ident" });
+  ok("a 4.3 store with a pass is not affected by that switch", k.j.recipe.installerPackage === "com.example.installer", JSON.stringify(k.j));
+
+  // the list of models that need the factory code now comes from the database too
+  daily("777102");
+  k = await call("/api/factory-pass/verify", { method: "POST", body: { code: "777102", vin: "LNBKNST0000000002", vehicle: "neta-aya", device: "install-dev-0002", ver: 30 }, ip: "7.7.3.2" });
+  ok("a model added to the factory-code list in the database gets the code", k.j.ok === true && k.j.factory_code === "FC-LNBKNST0000000002", JSON.stringify(k.j));
+  daily("777103");
+  k = await call("/api/factory-pass/verify", { method: "POST", body: { code: "777103", vin: "LNBKNST0000000003", vehicle: "test-steps", device: "install-dev-0003", ver: 30 }, ip: "7.7.3.3" });
+  ok("a model not on that list gets none", k.j.ok === true && k.j.factory_code === null, JSON.stringify(k.j));
+  raw.exec("DELETE FROM settings"); raw.exec("DELETE FROM pass_attempts");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

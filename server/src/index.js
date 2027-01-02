@@ -58,9 +58,10 @@ function fpValidUntil(ms = Date.now()) {
 
 // ---- Long passes: a code typed ONCE that keeps a vehicle unlocked for 100 / 300 days ----
 // Security model (nothing secret or long-lived is ever trusted to the car):
-//   * The typed code is 10 random digits (CSPRNG), single-use, and must be typed within
-//     LONG_CODE_REDEEM_S (30 days) of being minted. Guessing is throttled per IP in D1 (passGuard),
-//     independently of the optional RL binding.
+//   * The typed code is 6 random digits (CSPRNG), like a daily code, single-use, and must be typed within
+//     LONG_CODE_REDEEM_S (30 days) of being minted. Guessing is throttled per IP in D1 (codeGuard:
+//     one wrong code locks the address for a minute, ten lock it for the hour), independently
+//     of the optional RL binding.
 //   * Redeeming it creates an entitlement row HERE, bound to the vehicle's VIN (or device
 //     id when the unit exposes no VIN). The car only receives a random 256-bit token; we
 //     store just its SHA-256, so a database leak can't be replayed.
@@ -71,7 +72,9 @@ function fpValidUntil(ms = Date.now()) {
 //   * Old app versions only know /api/factory-pass/verify, which never looks at long
 //     codes, so an outdated unit can't burn one.
 const LONG_PASS_DAYS = [100, 300];
-const LONG_CODE_LEN = 10;
+const LONG_CODE_LEN = 6;                   // every typed code is 6 digits, daily or long
+const LONG_CODE_LENS = [6, 10];            // 10 = long codes minted before they became 6 digits
+const CODE_LOCK_S = 60;                    // after a wrong code: nothing is checked for this long
 const LONG_CODE_REDEEM_S = 30 * 86400;     // a minted code may be typed any time within a month
 const PASS_MAX_FAILS_PER_HOUR = 10;
 const VIN_RE = /^[A-HJ-NPR-Z0-9]{17}$/;
@@ -92,17 +95,114 @@ function randomDigits(n) {
   return out;
 }
 
-// Failed-guess counter per IP per hour, kept in D1 so it works with or without env.RL.
-async function passGuardBlocked(env, ip) {
-  const win = Math.floor(now() / 3600);
-  const r = await env.DB.prepare("SELECT n FROM pass_attempts WHERE k=? AND win=?").bind("ip:" + ip, win).first();
-  return !!r && r.n >= PASS_MAX_FAILS_PER_HOUR;
+// Wrong-code guard per address, kept in D1 so it holds with or without env.RL (which lets
+// requests through when it is missing). After a wrong code nothing is looked up for
+// CODE_LOCK_S, and an address gets at most PASS_MAX_FAILS_PER_HOUR wrong codes an hour.
+// Rows: ("ip:<addr>", <hour>) = wrong codes that hour; ("last:<addr>", -1) = time of the last one.
+async function codeGuardWait(env, ip) {      // seconds this address must still wait; 0 = it may try
+  const nowS = now(), win = Math.floor(nowS / 3600);
+  const rows = (await env.DB.prepare("SELECT win, n FROM pass_attempts WHERE (k=? AND win=?) OR (k=? AND win=-1)")
+    .bind("ip:" + ip, win, "last:" + ip).all()).results || [];
+  let wait = 0;
+  for (const r of rows) {
+    if (r.win === -1) wait = Math.max(wait, r.n + CODE_LOCK_S - nowS);
+    else if (r.n >= PASS_MAX_FAILS_PER_HOUR) wait = Math.max(wait, (win + 1) * 3600 - nowS);
+  }
+  return Math.max(0, wait);
 }
-async function passGuardFail(env, ip) {
-  const win = Math.floor(now() / 3600);
-  await env.DB.prepare(
-    "INSERT INTO pass_attempts (k, win, n) VALUES (?,?,1) ON CONFLICT(k, win) DO UPDATE SET n = n + 1"
-  ).bind("ip:" + ip, win).run();
+async function codeGuardFail(env, ip) {
+  const nowS = now();
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO pass_attempts (k, win, n) VALUES (?,?,1) ON CONFLICT(k, win) DO UPDATE SET n = n + 1").bind("ip:" + ip, Math.floor(nowS / 3600)),
+    env.DB.prepare("INSERT INTO pass_attempts (k, win, n) VALUES (?,-1,?) ON CONFLICT(k, win) DO UPDATE SET n = excluded.n").bind("last:" + ip, nowS),
+  ]);
+}
+const codeGuardSweep = (env) => env.DB.prepare("DELETE FROM pass_attempts WHERE (win >= 0 AND win < ?) OR (win = -1 AND n < ?)")
+  .bind(Math.floor(now() / 3600) - 48, now() - 3600).run().catch(() => {});
+const waitAnswer = (wait, H) => json({ ok: false, error: "wait", retry_after: wait }, 429, { ...H, "retry-after": String(wait) });
+// A fresh 6-digit code that is not live as a daily code nor as a long code.
+async function freshCode(env) {
+  const nowS = now();
+  for (let i = 0; i < 12; i++) {
+    const c = randomDigits(6);
+    if (c[0] === "0") continue;
+    const live = await env.DB.prepare(
+      "SELECT 1 AS x FROM factory_codes WHERE code=? AND used_at IS NULL AND expires_at>? " +
+      "UNION ALL SELECT 1 FROM pass_codes WHERE code=? AND used_at IS NULL AND cancelled_at IS NULL AND redeem_by>?"
+    ).bind(c, nowS, c, nowS).first();
+    if (!live) return c;
+  }
+  return null;
+}
+
+// ---- Install methods: how each vehicle model installs, and which models need the
+// head-unit factory code. Kept in D1 (settings, k = 'install-methods'), written from the
+// platform by an admin - not in the repository, which is public. Until an admin has
+// saved one, the old repository file is read so nothing changes on the day of the switch.
+const INSTALL_DEFAULT = { installer: "session", installerPackage: "", reinstall: true, allowDowngrade: true, grantAll: true };
+let installCache = null;                     // { at, cfg, source, by, when } - a few seconds, per isolate
+async function installMethods(env, fresh = false) {
+  if (!fresh && installCache && Date.now() - installCache.at < 20000) return installCache;
+  let out = null;
+  try {
+    const r = await env.DB.prepare("SELECT v, updated_by, updated_at FROM settings WHERE k='install-methods'").first();
+    if (r) out = { cfg: JSON.parse(r.v) || {}, source: "platform", by: r.updated_by || "", when: r.updated_at || 0 };
+  } catch (_e) { /* table not there yet, or unreadable: fall through */ }
+  if (!out) {
+    try { out = { cfg: (await new GitHub(env).getFile("data/install-methods.json")).data || {}, source: "repo", by: "", when: 0 }; }
+    catch (_e) { return { cfg: {}, source: "none", by: "", when: 0, at: 0 }; }    // unreadable: not cached, no factory codes
+  }
+  installCache = { ...out, at: Date.now() };
+  return installCache;
+}
+const recipeFor = (cfg, model) => ({ ...INSTALL_DEFAULT, ...(cfg.default || {}), ...((cfg.vehicles && cfg.vehicles[model]) || {}) });
+// What an admin saves: checked field by field, everything else dropped. Throws a sentence.
+function cleanInstallMethods(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("the install methods must be a JSON object");
+  const ARG = /^[^\u0000-\u001f\u007f]{1,300}$/;
+  const steps = (v, what) => {
+    if (v === undefined) return undefined;
+    if (!Array.isArray(v) || v.length > 8) throw new Error(what + ": up to 8 steps, each a list of words");
+    return v.map((st) => {
+      if (!Array.isArray(st) || !st.length || st.length > 24 || st.some((a) => typeof a !== "string" || !ARG.test(a))) throw new Error(what + ": each step is a list of 1-24 plain words");
+      return st.slice();
+    });
+  };
+  const recipe = (r, what) => {
+    if (!r || typeof r !== "object" || Array.isArray(r)) throw new Error(what + " must be an object");
+    const o = {};
+    if (r.installer !== undefined) { if (!["session", "steps"].includes(r.installer)) throw new Error(what + ': installer is "session" or "steps"'); o.installer = r.installer; }
+    if (r.installerPackage !== undefined) { if (typeof r.installerPackage !== "string" || !/^[A-Za-z0-9._]{0,200}$/.test(r.installerPackage)) throw new Error(what + ": bad installerPackage"); o.installerPackage = r.installerPackage; }
+    for (const k of ["reinstall", "allowDowngrade", "grantAll"]) if (r[k] !== undefined) { if (typeof r[k] !== "boolean") throw new Error(what + ": " + k + " is true or false"); o[k] = r[k]; }
+    const st = steps(r.steps, what + " steps"), cl = steps(r.cleanup, what + " cleanup");
+    if (st) o.steps = st;
+    if (cl) o.cleanup = cl;
+    if (r.expect !== undefined) { if (typeof r.expect !== "string" || r.expect.length > 60) throw new Error(what + ": bad expect"); o.expect = r.expect; }
+    if (o.installer === "steps" && !(o.steps && o.steps.length)) throw new Error(what + ': installer "steps" needs at least one step');
+    return o;
+  };
+  const models = (v, what) => {
+    if (!Array.isArray(v) || v.length > 60 || v.some((m) => typeof m !== "string" || !MODEL_ID_RE.test(m))) throw new Error(what + " must be a list of model ids");
+    return [...new Set(v)];
+  };
+  const out = { factoryCodeVehicles: models(input.factoryCodeVehicles || [], "factoryCodeVehicles"), serveOldStores: input.serveOldStores !== false,
+    default: recipe(input.default || {}, "default"), vehicles: {} };
+  const veh = input.vehicles || {};
+  if (typeof veh !== "object" || Array.isArray(veh) || Object.keys(veh).length > 60) throw new Error("vehicles must be an object keyed by model id");
+  for (const [id, r] of Object.entries(veh)) {
+    if (!MODEL_ID_RE.test(id)) throw new Error("bad model id: " + id.slice(0, 40));
+    out.vehicles[id] = recipe(r, id);
+  }
+  return out;
+}
+// May this car install right now? A long pass that is running and not disabled, or a code
+// accepted since the last China midnight (the same window the store itself is given).
+async function vehicleEntitled(env, v) {
+  const nowS = now();
+  const p = await env.DB.prepare("SELECT expires_at, revoked_at FROM passes WHERE token_hash=?").bind(v.token_hash).first();
+  if (p && p.expires_at > nowS && !p.revoked_at) return true;
+  if (!v.code_at || fpValidUntil(v.code_at * 1000) <= nowS * 1000) return false;
+  return !(p && p.revoked_at && p.revoked_at >= v.code_at);      // disabled after that code: locked
 }
 
 // Today's real head-unit factory code for a vehicle, or null. Same rules as the daily
@@ -116,6 +216,13 @@ async function passGuardFail(env, ip) {
 // holder of that token, and only while it still reports the VIN / device it is bound to.
 // A vehicle's long pass, if it has one, is the passes row with the same token_hash.
 const NOTICE_LANGS = ["en", "ar", "ru"];
+// A notice for every vehicle may be narrowed to some models. They are kept as the model
+// ids with a comma on both ends (",neta-x,neta-s,") so one id can never match inside a
+// longer one; NULL = every model.
+const MODEL_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const noticeModels = (raw) => String(raw || "").split(",").filter(Boolean);
+const FOR_MODEL = "(models IS NULL OR instr(models, ?) > 0)";
+const modelKey = (m) => "," + (MODEL_ID_RE.test(m) ? m : "") + ",";   // no model: only notices for every model
 // Stored notice translations -> a clean { lang: { title, body } } object ({} when none / unreadable).
 function noticeTexts(raw) {
   const out = {};
@@ -127,6 +234,7 @@ function noticeTexts(raw) {
   return out;
 }
 const VEHICLE_CLIENT = 28;               // first store versionCode that keeps a vehicle token
+const ONE_BOX_CLIENT = 30;               // first store that types a long code in the daily-code box
 const PASS_MAX_AHEAD_S = 800 * 86400;    // a pass can never end further away than this
 const vehicleBound = (v, vin, device) => (v.vin ? v.vin === vin : (!!v.device && v.device === device));
 async function vehicleByToken(env, token) {
@@ -165,10 +273,50 @@ async function vehicleAfterCode(env, { oldToken, newToken, vin, device, vehicle,
   ).bind(await sha256hex(token), vin, device, vehicle, owner, ver || null, nowS, nowS, nowS).run();
   return token;
 }
+// A long-pass code was typed (through either endpoint). Claims it and starts the pass.
+async function redeemLong(env, b, ip, H, code) {
+  const vinIn = String(b.vin || "").trim().toUpperCase();
+  const vin = VIN_RE.test(vinIn) ? vinIn : "";
+  const device = DEVICE_RE.test(String(b.device || "")) ? String(b.device) : "";
+  const vehicle = String(b.vehicle || "").trim().slice(0, 64);
+  const bad = async () => { await codeGuardFail(env, ip); return json({ ok: false }, 200, H); };
+  const nowS = now();
+  const row = await env.DB.prepare(
+    "SELECT id, days, vin, created_by, redeem_by, used_at, cancelled_at FROM pass_codes WHERE code=?"
+  ).bind(code).first();
+  if (!row || row.used_at || row.cancelled_at || row.redeem_by <= nowS) return bad();
+  if (!vin && !device) return json({ ok: false, error: "vehicle id required" }, 400, H);
+  if (row.vin && row.vin !== vin) return bad();           // minted for another vehicle: not claimed
+  // Claim the code and create the pass in ONE transaction: the pass row is only written
+  // if the code is still unused, and a failure can never burn a code without a pass.
+  const token = randomHex(32);
+  const expires = nowS + row.days * 86400;
+  let claimed = false;
+  try {
+    const res = await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO passes (code_id, token_hash, vin, device, vehicle, days, created_by, created_at, expires_at, last_seen, renew_count) " +
+        "SELECT id, ?, ?, ?, ?, days, created_by, ?, ?, ?, 0 FROM pass_codes WHERE id=? AND used_at IS NULL AND cancelled_at IS NULL"
+      ).bind(await sha256hex(token), vin, device, vehicle, nowS, expires, nowS, row.id),
+      env.DB.prepare("UPDATE pass_codes SET used_at=? WHERE id=? AND used_at IS NULL AND cancelled_at IS NULL").bind(nowS, row.id),
+    ]);
+    claimed = !!(res && res[0] && res[0].meta && res[0].meta.changes === 1);
+  } catch (_e) { claimed = false; }
+  if (!claimed) return bad();
+  try {
+    await vehicleAfterCode(env, { oldToken: b.token, newToken: token, vin, device, vehicle, owner: row.created_by, ver: parseInt(b.ver, 10) || 0 });
+  } catch (_e) { /* the pass itself is already valid */ }
+  await audit(env, "vehicle", "long_pass_redeem", String(row.id), { vin: vin || "device", days: row.days });
+  return json({
+    ok: true, long: true, token,
+    valid_until: Math.min(fpValidUntil(), expires * 1000),   // one day at a time - never the real end date
+    factory_code: await factoryCodeFor(env, vin, vehicle),
+  }, 200, H);
+}
 async function factoryCodeFor(env, vin, vehicle) {
   if (!env.STORE_BRIDGE_SECRET || !env.LICENSING || !VIN_RE.test(vin)) return null;
   try {
-    const cfg = (await new GitHub(env).getFile("data/install-methods.json")).data || {};
+    const { cfg } = await installMethods(env);
     if (!Array.isArray(cfg.factoryCodeVehicles) || !cfg.factoryCodeVehicles.includes(vehicle)) return null;
     const resp = await env.LICENSING.fetch(new Request("https://licensing/api/reseller/store-factory", {
       method: "POST",
@@ -516,17 +664,46 @@ async function api(req, env, path) {
     } catch (_e) { return json({ error: "version unavailable" }, 502, { "access-control-allow-origin": "*" }); }
   }
 
-  // ---- per-vehicle install recipe (fetched by the app; kept OUT of the APK) ----
+  // ---- how this vehicle installs (store 4.3+): asked for at the moment of an install ----
+  // Only for a car the platform knows (its vehicle token, still on the VIN / device the
+  // token is bound to) that may install right now. for = "self" is the store updating
+  // itself: a known car may always do that, with or without a code.
+  if (path === "/api/install-method" && method === "POST") {
+    const H = { "cache-control": "no-store", "access-control-allow-origin": "*" };
+    if (!(await rl(env, "im:" + clientIp(req)))) return json({ ok: false, error: "rate limited" }, 429, H);
+    const b = await req.json().catch(() => ({}));
+    const vinIn = String(b.vin || "").trim().toUpperCase();
+    const vin = VIN_RE.test(vinIn) ? vinIn : "";
+    const device = DEVICE_RE.test(String(b.device || "")) ? String(b.device) : "";
+    const locked = () => json({ ok: false, error: "locked" }, 403, H);
+    let v = null;
+    try { v = await vehicleByToken(env, b.token); } catch (_e) { return json({ ok: false, error: "unavailable" }, 502, H); }
+    if (!v || !vehicleBound(v, vin, device)) return locked();
+    const entitled = await vehicleEntitled(env, v);
+    if (b.for !== "self" && !entitled) return locked();
+    // A known car with no valid code may still update the store itself, but it is told
+    // nothing about its model: only the plain defaults (the system installer).
+    if (!entitled) return json({ ok: true, recipe: { ...INSTALL_DEFAULT } }, 200, H);
+    const im = await installMethods(env);
+    if (im.source === "none") return json({ ok: false, error: "unavailable" }, 502, H);
+    const asked = String(b.vehicle || "").trim().toLowerCase();
+    const model = MODEL_ID_RE.test(asked) ? asked : String(v.vehicle || "");
+    return json({ ok: true, recipe: recipeFor(im.cfg, model) }, 200, H);
+  }
+  // ---- stores before 4.3 ask without proving anything ----
+  // They get the plain defaults, plus a model's own settings only while "serveOldStores"
+  // is on and that model installs the old way. A step-by-step method is never given here.
   if (path === "/api/install-method" && method === "GET") {
+    const H = { "cache-control": "no-store", "access-control-allow-origin": "*" };
     try {
       const vehicle = new URL(req.url).searchParams.get("vehicle") || "";
-      const g = new GitHub(env);
-      let cfg = {};
-      try { cfg = (await g.getFile("data/install-methods.json")).data || {}; } catch (_e) { /* use defaults */ }
-      const def = cfg.default || { installer: "session", installerPackage: "", reinstall: true, allowDowngrade: true, grantAll: true };
-      const veh = (cfg.vehicles && cfg.vehicles[vehicle]) || {};
-      return json({ ok: true, vehicle, recipe: { ...def, ...veh } }, 200, { "cache-control": "no-store", "access-control-allow-origin": "*" });
-    } catch (_e) { return json({ error: "unavailable" }, 502, { "access-control-allow-origin": "*" }); }
+      const { cfg } = await installMethods(env);
+      const full = recipeFor(cfg, vehicle);
+      const plain = { ...INSTALL_DEFAULT, ...(cfg.default || {}) };
+      const recipe = cfg.serveOldStores !== false && full.installer !== "steps" ? full : plain;
+      const { steps: _s, cleanup: _c, expect: _e2, ...old } = { ...recipe, installer: "session" };
+      return json({ ok: true, vehicle, recipe: old }, 200, H);
+    } catch (_e) { return json({ error: "unavailable" }, 502, H); }
   }
 
   // ---- distributor contact (name + phone) by username, for the app's Factory Pass screen ----
@@ -568,58 +745,47 @@ async function api(req, env, path) {
     } catch (_e) { return json({ active: false, error: "unreachable" }, 200, H); }
   }
 
-  // ---- APP verifies a factory code: single-use, 24h, minted by a distributor ----
+  // ---- APP sends a typed code: a daily code (single-use, 24h) or a long-pass code ----
+  // Both kinds are 6 digits, so only the platform can tell which one it is. A wrong code
+  // locks that address for CODE_LOCK_S; while locked nothing is looked up or counted.
   if (path === "/api/factory-pass/verify" && method === "POST") {
     const H = { "cache-control": "no-store", "access-control-allow-origin": "*" };
-    if (!(await rl(env, "fp:" + clientIp(req)))) return json({ ok: false, error: "rate limited" }, 429, H);
+    const ip = clientIp(req);
+    if (!(await rl(env, "fp:" + ip))) return json({ ok: false, error: "rate limited" }, 429, H);
+    const wait = await codeGuardWait(env, ip);
+    if (wait > 0) return waitAnswer(wait, H);
     const b = await req.json().catch(() => ({}));
     const vin = String(b.vin || "").trim().toUpperCase();
     const code = String(b.code || "").replace(/\D/g, "");
     const vehicle = String(b.vehicle || "").trim();
     if (code.length < 4) return json({ ok: false, error: "bad input" }, 400, H);
+    const ver = parseInt(b.ver, 10) || 0;
     const nowS = now();
+    const bad = async () => { await codeGuardFail(env, ip); return json({ ok: false }, 200, H); };
     const row = await env.DB.prepare("SELECT vin, created_by, expires_at, used_at FROM factory_codes WHERE code=?").bind(code).first();
-    if (!row || row.used_at || row.expires_at <= nowS) return json({ ok: false }, 200, H);
+    if (!row || row.used_at || row.expires_at <= nowS) {
+      // Not a live daily code. A store that keeps a vehicle token (4.1+) may have typed a
+      // long-pass code; older stores cannot hold a pass, so they must not burn one.
+      if (ver >= ONE_BOX_CLIENT && LONG_CODE_LENS.includes(code.length)) return redeemLong(env, b, ip, H, code);
+      return bad();
+    }
     // NOTE: we intentionally do NOT reject on a VIN mismatch. The code's VIN (if any)
     // is informational only — "one vehicle only" is guaranteed by single-use + 24h,
     // not by matching the head-unit's VIN (which often differs by a char from what the
     // distributor typed, and the distributor shouldn't be forced to type it at all).
+    // A daily code needs the unit's VIN (as the store has always required). Without one the
+    // code is left unused and nothing is counted: the store explains the missing VIN.
+    if (!vin) return json({ ok: false, error: "vin" }, 200, H);
     // single-use: claim atomically
     const claim = await env.DB.prepare("UPDATE factory_codes SET used_at=? WHERE code=? AND used_at IS NULL").bind(nowS, code).run();
-    if (!claim.meta || claim.meta.changes !== 1) return json({ ok: false }, 200, H);
-    // The 6-digit gate was valid & claimed. Now hand the app the REAL head-unit
-    // factory code (dev_adb_auth_passwd), derived server-side from VIN + China date
-    // (last 9 chars of base64(AES-ECB(VIN+YYYYMMDD, FACTORY_KEY))). The licensing
-    // worker holds FACTORY_KEY; this no-charge bridge returns the same value the old
-    // FactoryTool produced. The app writes it to the vehicle to unlock installs.
-    // Only released against a just-redeemed single-use code, and only for a real
-    // 17-char VIN (the AES input must be exact or the code won't match the car).
-    // Scope: only vehicles on the server's factoryCodeVehicles list need it (e.g.
-    // NETA U large-screen / V / Aya). For any other vehicle we return no code and
-    // the app writes nothing. The list lives in data/install-methods.json (never
-    // baked into the APK). Fail-safe: if the list can't be read, we write nothing.
-    let factory_code = null;
-    let needsFactory = false;
-    try {
-      const g = new GitHub(env);
-      const cfg = (await g.getFile("data/install-methods.json")).data || {};
-      needsFactory = Array.isArray(cfg.factoryCodeVehicles) && cfg.factoryCodeVehicles.includes(vehicle);
-    } catch (_e) { /* config unreadable → no factory code (safe default) */ }
-    if (needsFactory && env.STORE_BRIDGE_SECRET && env.LICENSING && /^[A-HJ-NPR-Z0-9]{17}$/.test(vin)) {
-      try {
-        const resp = await env.LICENSING.fetch(new Request("https://licensing/api/reseller/store-factory", {
-          method: "POST",
-          headers: { "content-type": "application/json", "X-Store-Bridge": env.STORE_BRIDGE_SECRET },
-          body: JSON.stringify({ vin }),
-        }));
-        const d = await resp.json().catch(() => ({}));
-        if (d && d.ok && d.code) factory_code = d.code;
-      } catch (_e) { /* licensing unreachable — the gate still passed */ }
-    }
+    if (!claim.meta || claim.meta.changes !== 1) return bad();
+    // The code was valid & claimed. Hand the app today's head-unit factory code for this
+    // VIN, when its model is one that needs it (see factoryCodeFor: the key stays with the
+    // licensing worker; any failure means "no code" and the gate itself still opens).
+    const factory_code = await factoryCodeFor(env, vin, vehicle);
     // Stores that keep a vehicle token (4.1+) get one the first time a code is accepted,
     // so the platform can reach this car later. Older stores get exactly the old answer.
     let vehicleToken = null;
-    const ver = parseInt(b.ver, 10) || 0;
     if (ver >= VEHICLE_CLIENT) {
       try {
         vehicleToken = await vehicleAfterCode(env, {
@@ -637,47 +803,14 @@ async function api(req, env, path) {
     const H = { "cache-control": "no-store", "access-control-allow-origin": "*" };
     const ip = clientIp(req);
     if (!(await rl(env, "pr:" + ip))) return json({ ok: false, error: "rate limited" }, 429, H);
-    if (await passGuardBlocked(env, ip)) return json({ ok: false, error: "rate limited" }, 429, H);
+    const wait = await codeGuardWait(env, ip);
+    if (wait > 0) return waitAnswer(wait, H);
     const b = await req.json().catch(() => ({}));
     const code = String(b.code || "").replace(/\D/g, "");
-    const vinIn = String(b.vin || "").trim().toUpperCase();
-    const vin = VIN_RE.test(vinIn) ? vinIn : "";
-    const device = DEVICE_RE.test(String(b.device || "")) ? String(b.device) : "";
-    const vehicle = String(b.vehicle || "").trim().slice(0, 64);
-    if (code.length !== LONG_CODE_LEN) return json({ ok: false, error: "bad input" }, 400, H);
-    if (!vin && !device) return json({ ok: false, error: "vehicle id required" }, 400, H);
-    const nowS = now();
-    const row = await env.DB.prepare(
-      "SELECT id, days, vin, created_by, redeem_by, used_at, cancelled_at FROM pass_codes WHERE code=?"
-    ).bind(code).first();
-    const bad = async () => { await passGuardFail(env, ip); return json({ ok: false }, 200, H); };
-    if (!row || row.used_at || row.cancelled_at || row.redeem_by <= nowS) return bad();
-    if (row.vin && row.vin !== vin) return bad();           // minted for another vehicle: not claimed
-    // Claim the code and create the pass in ONE transaction: the pass row is only written
-    // if the code is still unused, and a failure can never burn a code without a pass.
-    const token = randomHex(32);
-    const expires = nowS + row.days * 86400;
-    let claimed = false;
-    try {
-      const res = await env.DB.batch([
-        env.DB.prepare(
-          "INSERT INTO passes (code_id, token_hash, vin, device, vehicle, days, created_by, created_at, expires_at, last_seen, renew_count) " +
-          "SELECT id, ?, ?, ?, ?, days, created_by, ?, ?, ?, 0 FROM pass_codes WHERE id=? AND used_at IS NULL AND cancelled_at IS NULL"
-        ).bind(await sha256hex(token), vin, device, vehicle, nowS, expires, nowS, row.id),
-        env.DB.prepare("UPDATE pass_codes SET used_at=? WHERE id=? AND used_at IS NULL AND cancelled_at IS NULL").bind(nowS, row.id),
-      ]);
-      claimed = !!(res && res[0] && res[0].meta && res[0].meta.changes === 1);
-    } catch (_e) { claimed = false; }
-    if (!claimed) return bad();
-    try {
-      await vehicleAfterCode(env, { oldToken: b.token, newToken: token, vin, device, vehicle, owner: row.created_by, ver: parseInt(b.ver, 10) || 0 });
-    } catch (_e) { /* the pass itself is already valid */ }
-    await audit(env, "vehicle", "long_pass_redeem", String(row.id), { vin: vin || "device", days: row.days });
-    return json({
-      ok: true, token,
-      valid_until: Math.min(fpValidUntil(), expires * 1000),   // one day at a time - never the real end date
-      factory_code: await factoryCodeFor(env, vin, vehicle),
-    }, 200, H);
+    if (!LONG_CODE_LENS.includes(code.length)) return json({ ok: false, error: "bad input" }, 400, H);
+    const vinOk = VIN_RE.test(String(b.vin || "").trim().toUpperCase()), devOk = DEVICE_RE.test(String(b.device || ""));
+    if (!vinOk && !devOk) return json({ ok: false, error: "vehicle id required" }, 400, H);
+    return redeemLong(env, b, ip, H, code);
   }
 
   // ---- APP renews its long pass for one more day (silent, daily) ----
@@ -739,6 +872,7 @@ async function api(req, env, path) {
     const device = DEVICE_RE.test(String(b.device || "")) ? String(b.device) : "";
     const model = String(b.vehicle || "").trim().slice(0, 64);
     const ver = parseInt(b.ver, 10) || 0;
+    let mKey = modelKey(model.toLowerCase());                    // which model's notices this car gets
     const nowS = now();
     let v = null, pass = null, known = false;
     if (TOKEN_RE.test(String(b.token || ""))) {
@@ -746,6 +880,7 @@ async function api(req, env, path) {
       known = !!v;
       if (v && !vehicleBound(v, vin, device)) v = null;       // a copied token, or the VIN wasn't readable this time
       if (v) pass = await env.DB.prepare("SELECT id, expires_at, revoked_at FROM passes WHERE token_hash=?").bind(v.token_hash).first();
+      if (v && !model) mKey = modelKey(String(v.vehicle || "").toLowerCase());   // not sent this time: the model it last reported
     }
     const livePass = !!(pass && pass.expires_at > nowS);
     const disabled = livePass && !!pass.revoked_at;
@@ -757,8 +892,8 @@ async function api(req, env, path) {
       const stmts = [];
       if (shown.length) {
         const mine = ((await env.DB.prepare(
-          `SELECT id FROM notices WHERE id IN (${shown.map(() => "?").join(",")}) AND (vehicle_id = ? OR (vehicle_id IS NULL AND pass_id IS NULL))`
-        ).bind(...shown, v.id).all()).results || []).map((r) => r.id);
+          `SELECT id FROM notices WHERE id IN (${shown.map(() => "?").join(",")}) AND (vehicle_id = ? OR (vehicle_id IS NULL AND pass_id IS NULL AND ${FOR_MODEL}))`
+        ).bind(...shown, v.id, mKey).all()).results || []).map((r) => r.id);
         for (const id of mine) {
           stmts.push(env.DB.prepare(                               // the first time counts; later reports change nothing
             "INSERT INTO notice_receipts (notice_id, vehicle_id, shown_at, read_at) VALUES (?,?,?,?) " +
@@ -782,14 +917,14 @@ async function api(req, env, path) {
       if (stmts.length) await env.DB.batch(stmts);
     }
 
-    const ALL = "(vehicle_id IS NULL AND pass_id IS NULL)";        // addressed to every vehicle
+    const ALL = `(vehicle_id IS NULL AND pass_id IS NULL AND ${FOR_MODEL})`;   // addressed to every vehicle, or to this car's model
     const rows = v
       ? await env.DB.prepare(
           `SELECT id, vehicle_id, app_id, title, body, i18n, created_at FROM notices WHERE expires_at > ? AND (vehicle_id = ? OR ${ALL}) ORDER BY id DESC LIMIT 20`
-        ).bind(nowS, v.id).all()
+        ).bind(nowS, v.id, mKey).all()
       : await env.DB.prepare(
           `SELECT id, vehicle_id, app_id, title, body, i18n, created_at FROM notices WHERE expires_at > ? AND ${ALL} ORDER BY id DESC LIMIT 20`
-        ).bind(nowS).all();
+        ).bind(nowS, mKey).all();
     const notices = (rows.results || []).map((n) => ({
       id: n.id, title: n.title, body: n.body, ts: n.created_at * 1000, personal: n.vehicle_id !== null,
       ...(n.app_id ? { app: n.app_id } : {}),
@@ -817,13 +952,9 @@ async function api(req, env, path) {
     const vin = String(b.vin || "").trim().toUpperCase() || null;   // optional: bind to one vehicle
     const nowS = now();
     const expires = nowS + 24 * 3600;
-    let code = null;
-    for (let i = 0; i < 8; i++) {
-      const c = String(Math.floor(100000 + Math.random() * 900000));  // 6 random digits
-      const live = await env.DB.prepare("SELECT 1 FROM factory_codes WHERE code=? AND used_at IS NULL AND expires_at>?").bind(c, nowS).first();
-      if (!live) { code = c; break; }
-    }
+    const code = await freshCode(env);          // 6 digits, not live as a daily nor as a long code
     if (!code) return json({ error: "try again" }, 503);
+    await codeGuardSweep(env);
     await env.DB.prepare("INSERT OR REPLACE INTO factory_codes (code, vin, created_by, created_at, expires_at, used_at) VALUES (?,?,?,?,?,NULL)")
       .bind(code, vin, u.username, nowS, expires).run();
     await audit(env, u.username, "factory_code_create", code, { vin: vin || "any" });
@@ -1100,7 +1231,8 @@ async function api(req, env, path) {
     const nowS = now();
     let id = null, code = null;
     for (let i = 0; i < 5 && id === null; i++) {
-      const c = randomDigits(LONG_CODE_LEN);
+      const c = await freshCode(env);             // 6 digits, not live as a daily nor as a long code
+      if (!c) break;
       try {
         const r = await env.DB.prepare(
           "INSERT INTO pass_codes (code, days, vin, created_by, created_at, redeem_by) VALUES (?,?,?,?,?,?)"
@@ -1109,7 +1241,7 @@ async function api(req, env, path) {
       } catch (_e) { /* collision with an existing code: draw again */ }
     }
     if (id === null) return json({ error: "try again" }, 503);
-    await env.DB.prepare("DELETE FROM pass_attempts WHERE win < ?").bind(Math.floor(nowS / 3600) - 48).run();
+    await codeGuardSweep(env);
     await audit(env, user.username, "long_pass_create", String(id), { days, vin: vinIn || "first vehicle" });
     return json({ ok: true, id, code, days, vin: vinIn, redeem_by_ms: (nowS + LONG_CODE_REDEEM_S) * 1000 });
   }
@@ -1275,6 +1407,26 @@ async function api(req, env, path) {
     await audit(env, user.username, "vehicle_forget", String(v.id), { vin: v.vin || "device" });
     return json({ ok: true });
   }
+  // ---- INSTALL METHODS (admin): how each model installs + which models need the factory code ----
+  if (path === "/api/install-methods" && method === "GET") {
+    if (!isAdmin) return needAdmin();
+    const im = await installMethods(env, true);
+    return json({ ok: true, source: im.source, updated_by: im.by, updated_ms: im.when ? im.when * 1000 : null, config: im.cfg });
+  }
+  if (path === "/api/install-methods" && method === "POST") {
+    if (!isAdmin) return needAdmin();
+    const b = await req.json().catch(() => ({}));
+    let cfg;
+    try { cfg = cleanInstallMethods(b.config); } catch (e) { return json({ error: e.message }, 400); }
+    await env.DB.prepare(
+      "INSERT INTO settings (k, v, updated_by, updated_at) VALUES ('install-methods',?,?,?) " +
+      "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_by=excluded.updated_by, updated_at=excluded.updated_at"
+    ).bind(JSON.stringify(cfg), user.username, now()).run();
+    installCache = null;
+    // The log says which models changed hands, never the commands themselves.
+    await audit(env, user.username, "install_methods_save", "", { models: Object.keys(cfg.vehicles).join(",") || "none", factory: cfg.factoryCodeVehicles.length });
+    return json({ ok: true, config: cfg });
+  }
   // ---- NOTICES: a short plain-text message for one vehicle, or for every vehicle ----
   // A notice to one vehicle may carry an app: the car shows it with an Install button and
   // reports back when it is installed. Sending an app also makes it visible to that car.
@@ -1304,6 +1456,16 @@ async function api(req, env, path) {
       if (!v) return json({ error: "not found" }, 404);
       vehicleId = v.id;
     } else if (!isAdmin) return needAdmin();                       // only an admin may message every vehicle
+    // Some models only. Anything wrong with the list is an error: a bad or empty list
+    // must never turn into a message for every vehicle.
+    let models = null;
+    if (b.models !== undefined && b.models !== null) {
+      if (vehicleId !== null) return json({ error: "choose one vehicle or some models, not both" }, 400);
+      const list = Array.isArray(b.models) ? [...new Set(b.models.map((m) => String(m).trim().toLowerCase()))] : [];
+      if (!list.length) return json({ error: "pick at least one model" }, 400);
+      if (list.length > 40 || list.some((m) => !MODEL_ID_RE.test(m))) return json({ error: "bad model list" }, 400);
+      models = "," + list.join(",") + ",";
+    }
     if (b.app_id !== undefined && b.app_id !== null && b.app_id !== "") {
       if (!isAdmin) return needAdmin();                            // hidden apps stay the admin's to hand out
       if (vehicleId === null) return json({ error: "an app can only be sent to one vehicle" }, 400);
@@ -1316,18 +1478,18 @@ async function api(req, env, path) {
     }
     const nowS = now();
     const r = await env.DB.prepare(
-      "INSERT INTO notices (pass_id, vehicle_id, app_id, title, body, i18n, created_by, created_at, expires_at) VALUES (NULL,?,?,?,?,?,?,?,?)"
-    ).bind(vehicleId, appId, title, body, i18n, user.username, nowS, nowS + days * 86400).run();
+      "INSERT INTO notices (pass_id, vehicle_id, app_id, title, body, i18n, models, created_by, created_at, expires_at) VALUES (NULL,?,?,?,?,?,?,?,?,?)"
+    ).bind(vehicleId, appId, title, body, i18n, models, user.username, nowS, nowS + days * 86400).run();
     if (appId) {
       await env.DB.prepare("INSERT OR IGNORE INTO vehicle_apps (vehicle_id, app_id, assigned_by, assigned_at) VALUES (?,?,?,?)")
         .bind(vehicleId, appId, user.username, nowS).run();
     }
-    await audit(env, user.username, "notice_send", String(r.meta.last_row_id), { to: vehicleId === null ? "all" : "vehicle " + vehicleId, title, app: appId || undefined, langs: Object.keys(texts).join(",") || undefined });
+    await audit(env, user.username, "notice_send", String(r.meta.last_row_id), { to: vehicleId !== null ? "vehicle " + vehicleId : models ? "models " + noticeModels(models).join(",") : "all", title, app: appId || undefined, langs: Object.keys(texts).join(",") || undefined });
     return json({ ok: true, id: r.meta.last_row_id });
   }
   if (path === "/api/notice/list" && method === "GET") {
     const q =
-      "SELECT n.id, n.vehicle_id, n.pass_id, n.app_id, n.title, n.body, n.i18n, n.created_by, n.created_at*1000 AS created_ms, n.expires_at*1000 AS expires_ms, " +
+      "SELECT n.id, n.vehicle_id, n.pass_id, n.app_id, n.title, n.body, n.i18n, n.models, n.created_by, n.created_at*1000 AS created_ms, n.expires_at*1000 AS expires_ms, " +
       "v.vin, v.vehicle AS model, " +
       "(SELECT COUNT(*) FROM notice_receipts r WHERE r.notice_id = n.id AND r.shown_at IS NOT NULL) AS shown_n, " +
       "(SELECT COUNT(*) FROM notice_receipts r WHERE r.notice_id = n.id AND r.read_at IS NOT NULL) AS read_n, " +
@@ -1338,7 +1500,7 @@ async function api(req, env, path) {
     const rows = isAdmin
       ? await env.DB.prepare(q + "ORDER BY n.id DESC LIMIT 100").all()
       : await env.DB.prepare(q + "WHERE n.created_by=? ORDER BY n.id DESC LIMIT 100").bind(user.username).all();
-    const notices = (rows.results || []).map(({ pass_id, i18n, ...n }) => ({ ...n, all: n.vehicle_id === null && pass_id === null, texts: noticeTexts(i18n) }));
+    const notices = (rows.results || []).map(({ pass_id, i18n, models, ...n }) => ({ ...n, all: n.vehicle_id === null && pass_id === null, models: noticeModels(models), texts: noticeTexts(i18n) }));
     return json({ ok: true, notices });
   }
   if (path === "/api/notice/delete" && method === "POST") {
