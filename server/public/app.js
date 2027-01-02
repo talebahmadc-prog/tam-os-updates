@@ -209,7 +209,7 @@ function showPane(name, load = true) {
 // =====================================================================
 const VIN_OK = /^[A-HJ-NPR-Z0-9]{17}$/;           // the same rule the platform applies
 const MINT_PLACEHOLDER = `<div class="ph"><b>••• •••</b>The new code appears here, ready to copy.</div>`;
-const STORE_VER = { 27: "4.0", 28: "4.1", 29: "4.2", 30: "4.3" };
+const STORE_VER = { 27: "4.0", 28: "4.1", 29: "4.2", 30: "4.3", 31: "4.4" };
 const storeVer = (vc) => (vc ? "v" + (STORE_VER[vc] || "? (" + vc + ")") : "v4.0 or older");
 const appName = (id) => { const a = (DATA.apps.apps || []).find((x) => x.id === id); return a ? a.name : id; };
 const modelName = (id) => (DATA.vehicles.vehicles || []).find((v) => v.id === id)?.name || id || "";
@@ -460,7 +460,9 @@ function lpEditorRow(after, build) {
   tr.appendChild(td); after.after(tr); build(td);      // in the page first: the builders look their fields up by id
   if (tr.scrollIntoView) tr.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
-const vhLabel = (v) => esc(v.vin || "this vehicle") + (v.model ? " (" + esc(modelName(v.model)) + ")" : "");
+// A head unit with no VIN is known by its Android device id (the store shows it as "ID · ...").
+const carId = (v) => v.vin || (v.device ? "ID " + v.device : "");
+const vhLabel = (v) => esc(carId(v) || "this vehicle") + (v.model ? " (" + esc(modelName(v.model)) + ")" : "");
 const sortedApps = () => [...(DATA.apps.apps || [])].filter((a) => a.enabled !== false)
   .sort((a, b) => (b.private ? 1 : 0) - (a.private ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
 
@@ -490,7 +492,7 @@ function passForm(box, v, { onDone, onClose, prefer } = {}) {
   if (onClose) box.querySelector("[data-close]").onclick = onClose;
   save.onclick = async () => {
     const d = cur(); if (!d) return;
-    const who = (v.vin || "This vehicle") + (v.model ? " · " + modelName(v.model) : "");
+    const who = (carId(v) || "This vehicle") + (v.model ? " · " + modelName(v.model) : "");
     if (!(await ask(running ? `Add ${d} days?` : `Give a ${d}-day long pass?`,
       who + "\n\n" + (running ? "Days that were added cannot be taken back." : "The car unlocks by itself; nothing is typed. A pass cannot be taken back, only disabled."),
       running ? "Add days" : "Give the pass"))) return;
@@ -544,11 +546,11 @@ function vhManage(row, v, tab) {
     };
     bar.append(chips, el("span", { className: "spacer" }));
     if (isLive && p.status === "active") btn("Disable", "danger small", async () => {
-      if (await ask("Disable this vehicle?", `${v.vin || "This vehicle"}\n\nIt locks again within a day. You can enable it later without a new code.`, "Disable", true)) act("/api/vehicle/disable", "Vehicle disabled");
+      if (await ask("Disable this vehicle?", `${carId(v) || "This vehicle"}\n\nIt locks again within a day. You can enable it later without a new code.`, "Disable", true)) act("/api/vehicle/disable", "Vehicle disabled");
     });
     if (isLive && p.status === "disabled") btn("Enable", "primary small", () => act("/api/vehicle/enable", "Vehicle enabled — it unlocks the next time the store opens"));
     if (admin && !isLive) btn("Forget", "danger small", async () => {
-      if (await ask("Remove this vehicle from the list?", `${v.vin || "This vehicle"}\n\nIts messages and its app list are removed too. It comes back the next time it accepts a code.`, "Remove", true)) act("/api/vehicle/forget", "Vehicle removed");
+      if (await ask("Remove this vehicle from the list?", `${carId(v) || "This vehicle"}\n\nIts messages and its app list are removed too. It comes back the next time it accepts a code.`, "Remove", true)) act("/api/vehicle/forget", "Vehicle removed");
     });
     btn("Close", "small", close);
     td.append(bar, body);
@@ -644,7 +646,7 @@ function renderCars() {
   chipBar($("#vh-filter"), VH_FILTERS.filter(([id]) => id === "all" || count[id]).map(([id, label]) => [id, label, count[id]]),
     VH_FILTER, (id) => { VH_FILTER = id; renderCars(); });
   const q = $("#vh-find").value.trim().toLowerCase(), match = VH_FILTERS.find((f) => f[0] === VH_FILTER)[2];
-  const rows = CARS.filter((v) => match(v) && (!q || `${v.vin} ${v.model} ${modelName(v.model)}`.toLowerCase().includes(q)));
+  const rows = CARS.filter((v) => match(v) && (!q || `${v.vin} ${v.device || ""} ${v.model} ${modelName(v.model)}`.toLowerCase().includes(q)));
   if (!CARS.length) return empty(box, "No vehicles yet", "A vehicle appears here the first time it accepts a code on store v4.1 or newer.");
   if (!rows.length) return empty(box, "No vehicle matches", "Try another filter or search.");
   const t = el("table");
@@ -656,7 +658,7 @@ function renderCars() {
       : (v.app_ver || 0) < 28 ? `<span class="pill off" title="Store v4.0 or older does not report installs">not reported</span>`
       : `<span class="pill mute" title="${a.checked_ms ? "the car last reported " + esc(fmtTime(a.checked_ms)) : "the car has not reported yet"}">not installed</span>`}</div>`).join("");
     const tr = el("tr");
-    tr.innerHTML = `<td><span class="vin"><b>${esc(v.vin || "no VIN (device-locked)")}</b></span>${v.same_vin ? ' <span class="pill off" title="More than one head unit reports this VIN">same VIN twice</span>' : ""}<div class="sub2">${esc(modelName(v.model) || "model not reported")} · store ${esc(storeVer(v.app_ver))}</div></td>
+    tr.innerHTML = `<td><span class="vin"><b>${esc(v.vin || (v.device ? "ID " + v.device : "no VIN (device-locked)"))}</b></span>${!v.vin && v.device ? ' <span class="pill mute" title="This head unit reports no VIN: it is known by its Android device id, shown in the store as ID">no VIN</span>' : ""}${v.same_vin ? ' <span class="pill off" title="More than one head unit reports this VIN">same VIN twice</span>' : ""}<div class="sub2">${esc(modelName(v.model) || "model not reported")} · store ${esc(storeVer(v.app_ver))}</div></td>
       <td>${accessHtml(v)}</td>
       <td class="muted">${esc(isLive ? p.by : v.owner)}</td>
       <td class="muted nw">${relT(v.last_seen_ms)}</td>

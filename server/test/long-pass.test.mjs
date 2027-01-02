@@ -682,11 +682,53 @@ raw.exec("ALTER TABLE vehicles_gone RENAME TO vehicles");
   ok("store 4.2: and the long code is left unused", raw.prepare("SELECT used_at FROM pass_codes WHERE code = ?").get(oldLc).used_at === null);
   // a daily code needs the unit's VIN: without one it is left unused and no wrong try is counted
   daily("777301");
-  k = await call("/api/factory-pass/verify", { method: "POST", body: { code: "777301", vin: "", vehicle: "neta-v", device: "unified-dev-0005", ver: 30 }, ip: "7.7.2.5" });
-  ok("a daily code with no VIN answers 'vin'", k.status === 200 && k.j.ok === false && k.j.error === "vin", JSON.stringify(k.j));
+  k = await call("/api/factory-pass/verify", { method: "POST", body: { code: "777301", vin: "", vehicle: "neta-v", device: "", ver: 30 }, ip: "7.7.2.5" });
+  ok("a daily code with no VIN and no device id answers 'vin'", k.status === 200 && k.j.ok === false && k.j.error === "vin", JSON.stringify(k.j));
   ok("and stays unused", raw.prepare("SELECT used_at FROM factory_codes WHERE code = '777301'").get().used_at === null);
   k = await call("/api/factory-pass/verify", { method: "POST", body: { code: "777301", vin: "LNBKUNF0000000005", vehicle: "neta-v", device: "unified-dev-0005", ver: 30 }, ip: "7.7.2.5", keepLock: true });
   ok("and is not locked out for it: the same code works once the VIN is sent", k.j.ok === true && !k.j.long, JSON.stringify(k.j));
+  // a head unit that exposes no VIN is known by its Android device id
+  daily("777302");
+  const ND = "novin-device-0001";
+  k = await call("/api/factory-pass/verify", { method: "POST", body: { code: "777302", vin: "", vehicle: "neta-x", device: ND, ver: 30 }, ip: "7.7.2.6" });
+  ok("no VIN: a daily code is accepted on the device id", k.j.ok === true && !k.j.long && /^[a-f0-9]{64}$/.test(k.j.token || "") && k.j.factory_code === null, JSON.stringify(k.j));
+  const nTok = k.j.token;
+  const nRow = raw.prepare("SELECT vin, device, vehicle FROM vehicles WHERE device = ?").get(ND);
+  ok("no VIN: the vehicle is recorded with its device id and no VIN", !!nRow && nRow.vin === "" && nRow.vehicle === "neta-x", JSON.stringify(nRow));
+  k = await call("/api/vehicle/sync", { method: "POST", body: { token: nTok, vin: "", device: ND, vehicle: "neta-x", ver: 30 }, ip: "7.7.2.6" });
+  ok("no VIN: the platform knows it on sync", k.j.known === true && k.j.entitled === false, JSON.stringify(k.j));
+  k = await call("/api/install-method", { method: "POST", body: { token: nTok, vin: "", device: ND, vehicle: "neta-x", ver: 30 }, ip: "7.7.2.6" });
+  ok("no VIN: it gets its install method while the code is valid", k.status === 200 && k.j.ok === true && !!k.j.recipe, JSON.stringify(k.j));
+  k = await call("/api/install-method", { method: "POST", body: { token: nTok, vin: "", device: "novin-device-0002", vehicle: "neta-x", ver: 30 }, ip: "7.7.2.7" });
+  ok("no VIN: the same token on another device gets nothing", k.status === 403, JSON.stringify(k.j));
+  k = await call("/api/vehicle/list", { s: admin });
+  const nItem = (k.j.items || []).find((x) => x.device === ND);
+  ok("no VIN: the platform list shows the device id for it", !!nItem && nItem.vin === "", JSON.stringify(nItem || null));
+  ok("a vehicle with a VIN does not expose its device id", (k.j.items || []).filter((x) => x.vin).every((x) => x.device === ""));
+  // two head units with no VIN never share a row, and a second code reuses the unit's own row
+  daily("777303");
+  const ND2 = "novin-device-0009";
+  k = await call("/api/factory-pass/verify", { method: "POST", body: { code: "777303", vin: "", vehicle: "neta-x", device: ND2, ver: 30 }, ip: "7.7.2.8" });
+  const nTok2 = k.j.token;
+  ok("no VIN: a second unit gets its own token", k.j.ok === true && /^[a-f0-9]{64}$/.test(nTok2 || "") && nTok2 !== nTok, JSON.stringify(k.j));
+  ok("no VIN: two units are two rows", raw.prepare("SELECT COUNT(*) AS n FROM vehicles WHERE vin = '' AND device IN (?, ?)").get(ND, ND2).n === 2);
+  k = await call("/api/vehicle/sync", { method: "POST", body: { token: nTok, vin: "", device: ND, vehicle: "neta-x", ver: 30 }, ip: "7.7.2.6" });
+  ok("no VIN: the first unit's token still works", k.j.known === true, JSON.stringify(k.j));
+  k = await call("/api/install-method", { method: "POST", body: { token: nTok, vin: "", device: ND2, vehicle: "neta-x", ver: 30 }, ip: "7.7.2.8" });
+  ok("no VIN: one unit's token is refused on the other unit", k.status === 403, JSON.stringify(k.j));
+  daily("777304");
+  k = await call("/api/factory-pass/verify", { method: "POST", body: { code: "777304", vin: "", vehicle: "neta-x", device: ND, ver: 30, token: nTok }, ip: "7.7.2.6" });
+  ok("no VIN: another code on the same unit is accepted", k.j.ok === true, JSON.stringify(k.j));
+  ok("no VIN: and reuses the unit's row", raw.prepare("SELECT COUNT(*) AS n FROM vehicles WHERE device = ?").get(ND).n === 1);
+  // the platform gives that unit a long pass, and it renews on the device id alone
+  k = await call("/api/vehicle/pass", { method: "POST", body: { id: nItem.id, days: 100 }, s: admin });
+  ok("no VIN: the platform can give it a long pass", k.status === 200 && k.j.ok === true, JSON.stringify(k.j));
+  k = await call("/api/vehicle/sync", { method: "POST", body: { token: nTok, vin: "", device: ND, vehicle: "neta-x", ver: 30 }, ip: "7.7.2.6" });
+  ok("no VIN: the unit learns of its pass on sync", k.j.known === true && k.j.entitled === true, JSON.stringify(k.j));
+  k = await call("/api/pass/renew", { method: "POST", body: { token: nTok, vin: "", device: ND, vehicle: "neta-x", ver: 30 }, ip: "7.7.2.6" });
+  ok("no VIN: the pass renews on the device id alone", k.j.ok === true && !!k.j.valid_until, JSON.stringify(k.j));
+  k = await call("/api/pass/renew", { method: "POST", body: { token: nTok, vin: "", device: ND2, vehicle: "neta-x", ver: 30 }, ip: "7.7.2.8" });
+  ok("no VIN: and not from another unit", k.j.ok !== true, JSON.stringify(k.j));
   // a new code never equals one that is live in the other table
   const live = new Set(raw.prepare("SELECT code FROM pass_codes WHERE used_at IS NULL AND cancelled_at IS NULL").all().map((x) => x.code));
   let clash = 0;

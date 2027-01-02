@@ -773,9 +773,10 @@ async function api(req, env, path) {
     // is informational only — "one vehicle only" is guaranteed by single-use + 24h,
     // not by matching the head-unit's VIN (which often differs by a char from what the
     // distributor typed, and the distributor shouldn't be forced to type it at all).
-    // A daily code needs the unit's VIN (as the store has always required). Without one the
-    // code is left unused and nothing is counted: the store explains the missing VIN.
-    if (!vin) return json({ ok: false, error: "vin" }, 200, H);
+    // A car is told apart by its VIN, or, on a head unit that exposes none, by its Android
+    // device id (the same rule as long passes). With neither the code is left unused and
+    // nothing is counted: the store explains it.
+    if (!vin && !DEVICE_RE.test(String(b.device || ""))) return json({ ok: false, error: "vin" }, 200, H);
     // single-use: claim atomically
     const claim = await env.DB.prepare("UPDATE factory_codes SET used_at=? WHERE code=? AND used_at IS NULL").bind(nowS, code).run();
     if (!claim.meta || claim.meta.changes !== 1) return bad();
@@ -1304,6 +1305,7 @@ async function api(req, env, path) {
     const nowS = now();
     const items = list.map((r) => ({
       id: r.id, vin: r.vin, model: r.vehicle || "", owner: r.owner || "", app_ver: r.app_ver || null,
+      device: r.vin ? "" : (r.device || ""),          // shown only for a unit with no VIN, to tell it apart
       same_vin: r.vin ? vinCount[r.vin] > 1 : false,
       first_seen_ms: r.first_seen * 1000, last_seen_ms: r.last_seen ? r.last_seen * 1000 : null,
       code_ms: r.code_at ? r.code_at * 1000 : null,
