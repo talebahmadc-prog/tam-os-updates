@@ -209,7 +209,7 @@ function showPane(name, load = true) {
 // =====================================================================
 const VIN_OK = /^[A-HJ-NPR-Z0-9]{17}$/;           // the same rule the platform applies
 const MINT_PLACEHOLDER = `<div class="ph"><b>••• •••</b>The new code appears here, ready to copy.</div>`;
-const STORE_VER = { 27: "4.0", 28: "4.1", 29: "4.2", 30: "4.3", 31: "4.4" };
+const STORE_VER = { 27: "4.0", 28: "4.1", 29: "4.2", 30: "4.3", 31: "4.4", 32: "4.5" };
 const storeVer = (vc) => (vc ? "v" + (STORE_VER[vc] || "? (" + vc + ")") : "v4.0 or older");
 const appName = (id) => { const a = (DATA.apps.apps || []).find((x) => x.id === id); return a ? a.name : id; };
 const modelName = (id) => (DATA.vehicles.vehicles || []).find((v) => v.id === id)?.name || id || "";
